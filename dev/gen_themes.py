@@ -29,6 +29,8 @@ T = {
                             "html.theme-atelier .loc-btn, html.theme-atelier .method-btn, html.theme-atelier .page-btn { border: 2px solid #000; border-radius: 0; font-weight: 700; text-transform: uppercase; }\n"
                             "html.theme-atelier .loc-btn.active, html.theme-atelier .method-btn.active { border-color: #000 !important; }\n"
                             "html.theme-atelier th { font-family: 'Space Grotesk', sans-serif; text-transform: uppercase; letter-spacing: -0.2px; }\n"
+                            # Header titles must stay readable: the two frozen header cells sit on white, and hovered headers turn pale
+                            "html.theme-atelier th:not(.col-group):hover, html.theme-atelier #tableContainer thead tr:first-child th:nth-child(1), html.theme-atelier #tableContainer thead tr:first-child th:nth-child(2) { color: #000; }\n"
                             "html.theme-atelier .stat .value { font-weight: 900; letter-spacing: -1px; }\n"
                             "html.theme-atelier .stat .label { color: #000; }\n"
                             "html.theme-atelier .modal-overlay > div { border: 2px solid #000 !important; box-shadow: 8px 8px 0 #000; border-radius: 0; }\n"
@@ -102,7 +104,7 @@ def block(X, t):
     A("html.theme-%s .signin-card { background: %s; color: %s; border: 1px solid %s; }" % (X, t["panel"], t["ink"], t["line"]))
     A("html.theme-%s .signin-card h2 { color: %s; font-family: %s; }" % (X, t["acc"], t["disp"]))
     A("html.theme-%s .signin-card p { color: %s; }" % (X, t["mut"]))
-    A("html.theme-%s .signin-card .big-btn, html.theme-%s #themeBtn { background: %s; color: %s; border-color: %s; }" % (X, X, t["acc"], t["accInk"], t["acc"]))
+    A("html.theme-%s .signin-card .big-btn, html.theme-%s #themeBtn, html.theme-%s #helpBtn { background: %s; color: %s; border-color: %s; }" % (X, X, X,t["acc"], t["accInk"], t["acc"]))
     A("html.theme-%s .import-badge { background: %s; color: %s; }" % (X, t["acc"], t["accInk"]))
     A("html.theme-%s .pv-tile:hover { box-shadow: 0 3px 10px rgba(0,0,0,%s); }" % (X, "0.55" if t["dark"] else "0.18"))
     A("html.theme-%s .ws-tab { background: %s; color: %s; border-color: %s; }" % (X, t["panel"], t["tdInk"], t["line"]))

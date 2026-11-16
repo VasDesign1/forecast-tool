@@ -150,6 +150,12 @@
             color: #fff; font-weight: 700; font-style: normal; text-shadow: 0 1px 1px rgba(0,0,0,0.25);
             border-bottom: none;
         }
+        /* ...and keep their own colour under the mouse (themes turn hovered headers pale) */
+        html[class] th.col-group:hover { background: #3949ab; filter: brightness(1.15); }
+        html[class] th.col-group[data-g="usage"]:hover { background: #00796b; }
+        html[class] th.col-group[data-g="forecast"]:hover { background: #1565c0; }
+        html[class] th.col-group[data-g="stock"]:hover { background: #6a1b9a; }
+        html[class] th.col-group[data-g="net"]:hover { background: #e65100; }
         tr.col-sub th { top: 27px; }   /* sticks below the 28px group bar, overlapping 1px so no slit shows content behind */
         tr.col-sub th[data-g="usage"] { background: #e0f2f1; color: #00695c; }
         tr.col-sub th[data-g="forecast"] { background: #e3f2fd; color: #1565c0; }
@@ -652,6 +658,8 @@
 
 
 
+
+
         /* ================= THEMES (full ports of the bc-sales-tool visual systems) ================= */
         /* ---- Theme: onyx (ported from bc-sales-tool) ---- */
         html.theme-onyx body { background: #0a0a0b; color: #f5f4f1; font-family: 'Inter', 'Segoe UI', sans-serif; }
@@ -885,6 +893,7 @@ html.theme-atelier [style*="border-radius"] { border-radius: 0 !important; }
 html.theme-atelier .loc-btn, html.theme-atelier .method-btn, html.theme-atelier .page-btn { border: 2px solid #000; border-radius: 0; font-weight: 700; text-transform: uppercase; }
 html.theme-atelier .loc-btn.active, html.theme-atelier .method-btn.active { border-color: #000 !important; }
 html.theme-atelier th { font-family: 'Space Grotesk', sans-serif; text-transform: uppercase; letter-spacing: -0.2px; }
+html.theme-atelier th:not(.col-group):hover, html.theme-atelier #tableContainer thead tr:first-child th:nth-child(1), html.theme-atelier #tableContainer thead tr:first-child th:nth-child(2) { color: #000; }
 html.theme-atelier .stat .value { font-weight: 900; letter-spacing: -1px; }
 html.theme-atelier .stat .label { color: #000; }
 html.theme-atelier .modal-overlay > div { border: 2px solid #000 !important; box-shadow: 8px 8px 0 #000; border-radius: 0; }
