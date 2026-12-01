@@ -10,7 +10,8 @@
 // ============================================================
 "use strict";
 const PROC = (function () {
-    const OWNERS = ["faiko@vicair.com.au"];
+    // Faik, plus Sebastian and Daniel (added by Faik 2026-12-01).
+    const OWNERS = ["faiko@vicair.com.au", "sebastianm@vicair.com.au", "danielw@vicair.com.au"];
     const TABS = [
         { key: "p_po", label: "Purchase Orders" },
         { key: "p_buy", label: "Buy List" },
