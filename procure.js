@@ -6,12 +6,10 @@
 // Reads the purchasing payload built by bcFetchProcurement()
 // (bc-fetchers.js) plus the tables index.html already holds. Nothing in
 // here changes the existing tabs or their maths.
-// TRIAL: shown only to the accounts in OWNERS (and on localhost).
+// Open to every signed-in user (Faik, 2026-12-02; was an owner-only trial).
 // ============================================================
 "use strict";
 const PROC = (function () {
-    // Faik, plus Sebastian and Daniel (added by Faik 2026-12-01).
-    const OWNERS = ["faiko@vicair.com.au", "sebastianm@vicair.com.au", "danielw@vicair.com.au"];
     const TABS = [
         { key: "p_po", label: "Purchase Orders" },
         { key: "p_buy", label: "Buy List" },
@@ -43,7 +41,7 @@ const PROC = (function () {
         if (isLocal()) return true;
         try {
             const a = bcMsalInstance && bcMsalInstance.getAllAccounts();
-            return !!(a && a[0] && OWNERS.indexOf(String(a[0].username || "").toLowerCase()) !== -1);
+            return !!(a && a[0]);
         } catch (e) { return false; }
     }
     function isTab(t) { return typeof t === "string" && t.indexOf("p_") === 0; }
