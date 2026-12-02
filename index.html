@@ -3991,11 +3991,16 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
         }
 
         function sortData() {
+            // Work out each item's sort value ONCE, then sort on those. Asking for it inside
+            // the comparison repeated the forecast/status maths ~25 times per item and
+            // froze the page on the Status column with a full item list.
+            const vals = new Map();
+            for (const it of filteredData) vals.set(it, getSortValue(it, sortCol));
+            const dir = sortDir === 'asc' ? 1 : -1;
             filteredData.sort((a, b) => {
-                const va = getSortValue(a, sortCol);
-                const vb = getSortValue(b, sortCol);
-                if (va < vb) return sortDir === 'asc' ? -1 : 1;
-                if (va > vb) return sortDir === 'asc' ? 1 : -1;
+                const va = vals.get(a), vb = vals.get(b);
+                if (va < vb) return -dir;
+                if (va > vb) return dir;
                 return 0;
             });
         }
@@ -4926,9 +4931,19 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
             if (wsMode) wsRenderFilterChips();
         }
 
+        // "Is any order data loaded" - remembered once true for the current orderData
+        // object (it is only ever replaced whole, never emptied in place). Listing its
+        // keys on every call cost close to a millisecond per item with a full item list.
+        let _odRef = null, _odHas = false;
+        function hasOrderData() {
+            if (_odRef === orderData && _odHas) return true;
+            _odRef = orderData; _odHas = false;
+            for (const k in orderData) { _odHas = true; break; }
+            return _odHas;
+        }
         function rowStats(item) {
             const dv = withIncrease(getDisplayValues(item));
-            const od = Object.keys(orderData).length > 0 ? getScopedOrderData(item.item_no) : null;
+            const od = hasOrderData() ? getScopedOrderData(item.item_no) : null;
             const mm = (od && locData.sku) ? getSkuMinMax(item.item_no) : null;
             const net = (fc) => od ? Math.max(0, Math.ceil(fc + od.salesQty - od.availInv - od.purchQty)) : 0;
             return { dv, od, mm, net3: net(dv.forecast_3m), net6: net(dv.forecast_6m), net12: net(dv.forecast_12m) };
