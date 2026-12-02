@@ -92,10 +92,10 @@ const PROC = (function () {
     }
     function itemLink(item) {
         const known = !!itemIdx[item];
-        return known ? '<a href="#" onclick="showItemDetail(\'' + escAttr(String(item).replace(/\\/g, "\\\\").replace(/'/g, "\\'")) + '\');return false;" style="color:#1a237e;font-weight:600;text-decoration:none;">' + esc(item) + "</a>"
-            : '<span style="font-weight:600;">' + esc(item) + "</span>";
+        return known ? '<a href="#" onclick="showItemDetail(\'' + escAttr(String(item).replace(/\\/g, "\\\\").replace(/'/g, "\\'")) + '\');return false;" style="color:#1a237e;font-weight:600;text-decoration:none;white-space:nowrap;">' + esc(item) + "</a>"
+            : '<span style="font-weight:600;white-space:nowrap;">' + esc(item) + "</span>";
     }
-    function descCell(t) { return '<span style="display:inline-block;max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom;" title="' + escAttr(t || "") + '">' + esc(t || "") + "</span>"; }
+    function descCell(t) { return '<span class="proc-desc" title="' + escAttr(t || "") + '">' + esc(t || "") + "</span>"; }
 
     // ---------- lead times ----------
     let _lead = null;
@@ -165,10 +165,10 @@ const PROC = (function () {
         });
         S.last = { id: id, cols: cols, rows: rows };
         const lim = viewBase() * (S.pages[id] || 1);
-        let h = '<div class="table-scroll"><table><thead><tr>';
+        let h = '<div class="table-scroll proc-fit"><table><thead><tr>';
         for (const c of cols) {
             const cls = "sortable" + (st.k === c.k ? (st.d > 0 ? " sorted-asc" : " sorted-desc") : "");
-            h += '<th class="' + cls + '" style="padding:9px 10px;' + (c.n ? "text-align:right;" : "") + '" onclick="PROC.sortBy(\'' + id + "','" + c.k + "'," + (c.n ? 1 : 0) + ')"'
+            h += '<th class="' + cls + '" style="' + (c.n ? "text-align:right;" : "") + '" onclick="PROC.sortBy(\'' + id + "','" + c.k + "'," + (c.n ? 1 : 0) + ')"'
                 + (c.h ? H(c.t, c.h) : "") + ">" + esc(c.t) + "</th>";
         }
         h += "</tr></thead><tbody>";
@@ -178,7 +178,7 @@ const PROC = (function () {
             h += "<tr>";
             for (const c of cols) {
                 const raw = c.f ? c.f(r) : (c.n ? qty(r[c.k]) : esc(r[c.k] == null ? "" : r[c.k]));
-                h += '<td style="padding:6px 10px;' + (c.n ? "text-align:right;" : "") + 'white-space:nowrap;">' + raw + "</td>";
+                h += "<td" + (c.n ? ' style="text-align:right;"' : "") + ">" + raw + "</td>";
             }
             h += "</tr>";
         }
@@ -464,7 +464,7 @@ const PROC = (function () {
                     f: function (r) {
                         const v = r.cells[w];
                         const bg = v < 0 ? "background:#ffcdd2;color:#b71c1c;font-weight:700;" : (r.min > 0 && v < r.min ? "background:#ffe0b2;color:#bf360c;" : "");
-                        return '<span style="display:inline-block;min-width:44px;padding:1px 5px;border-radius:4px;' + bg + '">' + Math.round(v).toLocaleString() + "</span>";
+                        return '<span style="display:inline-block;padding:1px 3px;border-radius:4px;' + bg + '">' + Math.round(v).toLocaleString() + "</span>";
                     },
                     csv: function (r) { return Math.round(r.cells[w]); } });
             })(w);
@@ -955,6 +955,34 @@ const PROC = (function () {
             + table("accuracy", cols, rows, { k: "act", d: -1 }));
     }
 
+    // ---------- tables always fit the panel (no sideways scrolling) ----------
+    let _fitCss = false, _fitTimer = null;
+    function fitCss() {
+        if (_fitCss) return;
+        _fitCss = true;
+        const st = document.createElement("style");
+        st.textContent = "#wsProcureHost .proc-fit{overflow-x:hidden;}"
+            + "#wsProcureHost .proc-fit table{width:100%;table-layout:auto;}"
+            + "#wsProcureHost .proc-fit th{white-space:normal;padding:7px 6px;font-size:10.5px;line-height:1.25;letter-spacing:0;vertical-align:bottom;}"
+            + "#wsProcureHost .proc-fit td{white-space:normal;padding:5px 6px;font-size:12px;line-height:1.3;overflow-wrap:break-word;}"
+            + "#wsProcureHost .proc-fit .proc-desc{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;min-width:110px;}";
+        document.head.appendChild(st);
+        window.addEventListener("resize", function () { clearTimeout(_fitTimer); _fitTimer = setTimeout(fitTables, 150); });
+    }
+    // Wrapping handles most screens; when a table is still wider than the panel
+    // (26-week runway, small laptop) it is scaled down to the panel width.
+    function fitTables() {
+        const host = document.getElementById("wsProcureHost");
+        if (!host || !host.querySelectorAll) return;
+        host.querySelectorAll(".proc-fit").forEach(function (sc) {
+            const t = sc.querySelector("table");
+            if (!t) return;
+            t.style.zoom = "";
+            const w = sc.clientWidth, tw = t.offsetWidth;
+            if (w > 0 && tw > w + 1) t.style.zoom = String(Math.floor(w / tw * 1000) / 1000);
+        });
+    }
+
     // ---------- render / export ----------
     const RENDER = { p_po: tabPO, p_buy: tabBuy, p_back: tabBack, p_runway: tabRunway, p_transfer: tabTransfer, p_minmax: tabMinMax, p_vendors: tabVendors, p_slow: tabSlow, p_accuracy: tabAccuracy };
     function render() {
@@ -962,13 +990,15 @@ const PROC = (function () {
         if (!host || !wsMode || !isTab(wsTab) || !enabled()) return;
         _base = null;
         prep();
+        fitCss();
         const sc = host.querySelector ? host.querySelector(".table-scroll") : null;
         const keep = sc ? { t: sc.scrollTop, l: sc.scrollLeft } : null;
         let html;
         try { html = (RENDER[wsTab] || tabPO)(); }
         catch (e) { console.error("Procurement tab failed:", e); html = shell("Something went wrong", "", "", note("This tab could not be built: " + esc(e.message || String(e)), true)); }
         host.innerHTML = html;
-        if (keep && host.querySelector) { const s2 = host.querySelector(".table-scroll"); if (s2) { s2.scrollTop = keep.t; s2.scrollLeft = keep.l; } }
+        if (keep && host.querySelector) { const s2 = host.querySelector(".table-scroll"); if (s2) { s2.scrollTop = keep.t; } }
+        fitTables();
     }
     function exportCSV() {
         if (!S.last) return;
