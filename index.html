@@ -2772,7 +2772,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
                 document.getElementById('tableScroll').style.display = 'block';
                 document.getElementById('paginationBar').style.display = 'flex';
 
-                buildForecastFromRows(startRange.rows);
+                buildForecastFromRows(startRange.rows, { from: startRange.fromDate, to: startRange.toDate });
             } catch (err) {
                 alert('Error processing file: ' + err.message);
                 console.error(err);
@@ -2787,12 +2787,25 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
             from.setUTCFullYear(from.getUTCFullYear() - 1);
             from = new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), from.getUTCDate()));
             if (from < dataMinDate) from = dataMinDate;
-            return { from: from.toISOString().slice(0, 10), to: to.toISOString().slice(0, 10),
+            return { from: from.toISOString().slice(0, 10), to: to.toISOString().slice(0, 10), fromDate: from, toDate: to,
                      rows: from <= dataMinDate ? rawParsedRows : rawParsedRows.filter(r => r.date >= from) };
         }
+        // Length of a date range in months, both end days included, part-months as
+        // fractions: 1 Jan → 31 Dec = 12, 1 May → 1 Dec = 7.03, 1 May → 15 Dec = 7.5.
+        function monthsSpan(from, to) {
+            const y = from.getUTCFullYear(), m = from.getUTCMonth(), day = from.getUTCDate();
+            const end = Date.UTC(to.getUTCFullYear(), to.getUTCMonth(), to.getUTCDate() + 1);
+            const at = (k) => Date.UTC(y, m + k, Math.min(day, new Date(Date.UTC(y, m + k + 1, 0)).getUTCDate()));
+            if (end <= at(0)) return 0;
+            let k = 0;
+            while (at(k + 1) <= end) k++;
+            return k + (end - at(k)) / (at(k + 1) - at(k));
+        }
+        function fmtMonthsSpan(n) { return String(Math.round(n * 10) / 10); }
 
         // ---- Build forecast from a set of parsed rows ----
-        function buildForecastFromRows(rows) {
+        // range { from, to } = the dates chosen; left out, the first and last row dates stand in.
+        function buildForecastFromRows(rows, range) {
             let minDate = null, maxDate = null;
             const itemMap = {};
             let totalRows = 0;
@@ -2826,10 +2839,12 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
                 return;
             }
 
-            const totalMonths = Math.max(1,
-                (maxDate.getUTCFullYear() - minDate.getUTCFullYear()) * 12 +
-                maxDate.getUTCMonth() - minDate.getUTCMonth() + 1
-            );
+            // Months the averages divide by: the real length of the chosen period (kept inside
+            // the dates the data holds), so a part-month counts as a part, not a whole month.
+            let spanFrom = (range && range.from) || minDate, spanTo = (range && range.to) || maxDate;
+            if (dataMinDate && spanFrom < dataMinDate) spanFrom = dataMinDate;
+            if (dataMaxDate && spanTo > dataMaxDate) spanTo = dataMaxDate;
+            const totalMonths = Math.max(1, monthsSpan(spanFrom, spanTo));
 
             totalMonthsGlobal = totalMonths;
             // Build sorted list of all YYYY-MM in the range
@@ -2892,7 +2907,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
             const maxStr = maxDate.toISOString().slice(0, 10);
             document.getElementById('statItems').textContent = allData.length.toLocaleString();
             document.getElementById('statRows').textContent = totalRows.toLocaleString();
-            document.getElementById('statMonths').textContent = totalMonths;
+            document.getElementById('statMonths').textContent = fmtMonthsSpan(totalMonths);
             document.getElementById('statDateRange').textContent = minStr + ' to ' + maxStr;
 
             // Populate location toggle buttons
@@ -2927,7 +2942,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
             }
 
             const filtered = rawParsedRows.filter(r => r.date >= fromDate && r.date <= toDate);
-            buildForecastFromRows(filtered);
+            buildForecastFromRows(filtered, { from: fromDate, to: toDate });
         }
 
         function resetDateRange() {
@@ -2935,7 +2950,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
             const startRange = defaultDateRange();   // back to the opening range: the last 12 months
             document.getElementById('dateFrom').value = startRange.from;
             document.getElementById('dateTo').value = startRange.to;
-            buildForecastFromRows(startRange.rows);
+            buildForecastFromRows(startRange.rows, { from: startRange.fromDate, to: startRange.toDate });
         }
 
         // ---- Process Order (Item List) File ----
@@ -4111,7 +4126,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
             // ---- Collapsible column groups (default: all expanded) ----
             const groups = [
                 { id: 'usage', label: 'Usage' + locLabel, summary: 'monthly_avg', cols: [
-                    { key: 'total_usage_12m', label: 'Total (' + totalMonthsGlobal + 'M)' },
+                    { key: 'total_usage_12m', label: 'Total (' + fmtMonthsSpan(totalMonthsGlobal) + 'M)' },
                     { key: 'monthly_avg', label: 'Avg / Month' },
                 ]},
                 (wsCustomM ? { id: 'forecast', label: 'Forecast (' + wsCustomM + 'M' + wsPctTag + ')' + locLabel, summary: 'forecast_custom', cols: [
@@ -6696,7 +6711,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
             const locLabel = showLoc ? ' (Loc ' + locs.join('+') + ')' : '';
 
             const incTag = increaseTag();
-            let headers = ['Item No.', 'Description', 'Total Used (' + totalMonthsGlobal + 'M)' + locLabel, 'Monthly Avg' + locLabel, 'Forecast 3M' + incTag + locLabel, 'Forecast 6M' + incTag + locLabel, 'Forecast 12M' + incTag + locLabel];
+            let headers = ['Item No.', 'Description', 'Total Used (' + fmtMonthsSpan(totalMonthsGlobal) + 'M)' + locLabel, 'Monthly Avg' + locLabel, 'Forecast 3M' + incTag + locLabel, 'Forecast 6M' + incTag + locLabel, 'Forecast 12M' + incTag + locLabel];
 
             const hasOrders = Object.keys(orderData).length > 0;
             const hasSku = !!locData.sku;
