@@ -117,6 +117,11 @@
         .table-header-bar .count { font-size: 12px; color: #888; }
 
         .table-scroll { overflow-x: auto; max-height: 70vh; overflow-y: auto; }
+        /* Fit-to-pane (fitPanes): a table wider than its pane first gets tighter cells... */
+        .fit-tight th, .fit-tight td { padding-left: 5px !important; padding-right: 5px !important; }
+        #tableContainer .fit-tight th, #tableContainer .fit-tight td { padding-left: 5px !important; padding-right: 5px !important; }
+        /* ...and a pane that has been fitted never shows a sideways scroll bar */
+        .fit-done { overflow-x: hidden !important; }
         table { width: 100%; border-collapse: collapse; font-size: 13px; }
         /* z-index must sit on the sticky th cells themselves (thead is unpositioned, so
            z-index there is inert) — above the frozen body cells (3) and the gauges'
@@ -6701,6 +6706,64 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
             const btn = document.getElementById('plannerVendorContainerBtn');
             if (btn) btn.textContent = 'Container Planner';
         }
+
+        // ---- Every table fits its pane (no sideways scrolling) ----
+        // A table wider than the box it sits in first gets tighter cell spacing; if it
+        // is still too wide it is scaled down to the box width. Runs after anything
+        // redraws a table and when the window is resized. The procurement tabs have
+        // their own version of this in procure.js (they also wrap their text).
+        const FIT_HOSTS = '#tableContainer, #plannerContent, #plannerVendorContent, #containerSection, #predictedForecastPanel, #detailScroll, #advModalContent';
+        let _fitQueued = false;
+        function fitScrollBox(t) {
+            let e = t.parentElement;
+            while (e && e !== document.body) {
+                const o = getComputedStyle(e).overflowX;
+                if (o === 'auto' || o === 'scroll' || e.classList.contains('fit-done')) return e;
+                e = e.parentElement;
+            }
+            return null;
+        }
+        function fitPanes() {
+            _fitQueued = false;
+            const hosts = document.querySelectorAll(FIT_HOSTS);
+            for (const host of hosts) {
+                if (!host.offsetParent && host.id !== 'detailScroll') continue;      // hidden pane
+                for (const t of host.querySelectorAll('table')) {
+                    if (!t.offsetParent) continue;
+                    const box = fitScrollBox(t);
+                    if (!box || box.clientWidth < 50) continue;
+                    // start from the natural size every time
+                    if (t.style.zoom) t.style.zoom = '';
+                    t.classList.remove('fit-tight');
+                    box.classList.remove('fit-done');
+                    const w = box.clientWidth;
+                    if (t.offsetWidth <= w + 1) continue;
+                    t.classList.add('fit-tight');
+                    const tw = t.offsetWidth;
+                    if (tw > w + 1) t.style.zoom = String(Math.floor(w / tw * 1000) / 1000);
+                    box.classList.add('fit-done');
+                }
+            }
+        }
+        function queueFit() {
+            if (_fitQueued) return;
+            _fitQueued = true;
+            (window.requestAnimationFrame || setTimeout)(fitPanes);
+        }
+        (function () {
+            if (typeof MutationObserver === 'undefined' || !document.body || !document.body.nodeType) return;
+            // any redraw inside a table pane re-fits it; class/zoom changes made by the fit itself are not watched
+            new MutationObserver(function (list) {
+                for (const m of list) {
+                    const el = m.target && m.target.nodeType === 1 ? m.target : (m.target && m.target.parentElement);
+                    if (el && el.closest && el.closest(FIT_HOSTS)) { queueFit(); return; }
+                    for (const n of m.addedNodes) {
+                        if (n.nodeType === 1 && (n.id === 'predictedForecastPanel' || (n.querySelector && n.querySelector('table')))) { queueFit(); return; }
+                    }
+                }
+            }).observe(document.body, { childList: true, subtree: true });
+            window.addEventListener('resize', queueFit);
+        })();
 
         // ---- Excel exports ----
         // Every export: top row bold + highlighted with filter arrows, columns sized to
