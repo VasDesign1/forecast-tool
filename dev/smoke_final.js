@@ -4,7 +4,7 @@ const src = fs.readFileSync(__dirname + "/sim_test_loc.js", "utf8");
 let head = src.substring(0, src.indexOf("const checks = []"));
 head = head.replace("global.document = {", "global.document = { documentElement: { className: '' }, ");
 head = head.replace("globalThis.__test = {",
-    "globalThis.__test = { spec(n) { return isSpecialItem(n); }, rp(n) { return hiddenByReorderPolicy(n); }, so(n) { return getScopedOrderData(n).salesQty || 0; }, injectPol(n) { const m = locData.sku && locData.sku[n]; if (m) for (const l in m) { m[l].pol = 1; break; } }, pcg(g) { togglePlannerColGroup(g); }, otm(od,mm) { return orderToMin(od,mm); }, "
+    "globalThis.__test = { spec(n) { return isSpecialItem(n); }, rp(n) { return hiddenByReorderPolicy(n); }, so(n) { return getScopedOrderData(n).salesQty || 0; }, injectPol(n) { const m = locData.sku && locData.sku[n]; if (m) for (const l in m) { m[l].pol = 1; break; } }, pcg(g) { togglePlannerColGroup(g); }, otm(od,mm) { return orderToMin(od,mm); }, mmh(i,s,p,mn,mx) { return minMaxHealth(i,s,p,mn,mx,0).label; }, pho(r,f) { return plannerHealthOf(r,f).label; }, tmin(v) { tableExtras.minorder = v; }, ho(r) { return healthOf(r).label; }, "
     + "render() { renderTable(); }, openP() { openOrderPlanner(); }, closeP() { closePlanner(); }, setPOpt(k,v) { setPlannerOpt(k,v); }, tab(t) { setPlannerTab(t); }, pExtra(k) { togglePlannerExtra(k); }, tExtra(k) { toggleTableExtra(k); }, "
     + "theme(t) { applyForecastTheme(t); return document.documentElement.className; }, openPicker() { openThemePicker(); return document.getElementById('themePickerGrid').innerHTML.length; }, "
     + "pContent() { return document.getElementById('plannerContent').innerHTML; }, pSummary() { return document.getElementById('plannerSummary').innerHTML; }, "
@@ -32,6 +32,15 @@ checks.push(["orderToMin above Min orders nothing (stock6 -> 0)", __test.otm({av
 checks.push(["orderToMin counts SO and PO (inv8 so6 po1 -> 7)", __test.otm({availInv:8,salesQty:6,purchQty:1},{min:5,max:10,mult:0}).buy === 7]);
 checks.push(["orderToMin Max below Min falls back to Min (-> 1)", __test.otm({availInv:4,salesQty:0,purchQty:0},{min:5,max:3,mult:0}).buy === 1]);
 checks.push(["orderToMin to Max then multiple (need 6 lots of 4 -> 8)", __test.otm({availInv:4,salesQty:0,purchQty:0},{min:5,max:10,mult:4}).buy === 8]);
+checks.push(["min/max status: above Min is OK (610SR1 case)", __test.mmh(472,108,144,307,606) === "OK"]);
+checks.push(["min/max status: at Min is ORDER NOW", __test.mmh(5,0,0,5,10) === "ORDER NOW"]);
+checks.push(["min/max status: below Min is ORDER NOW", __test.mmh(4,0,0,5,10) === "ORDER NOW"]);
+checks.push(["min/max status: on hand above Max is OVER", __test.mmh(12,0,0,5,10) === "OVER"]);
+checks.push(["min/max status: no Min set is NO MIN", __test.mmh(0,0,0,0,0) === "NO MIN"]);
+checks.push(["planner status: usage rule when switch off", __test.pho({availInv:472,salesQty:108,purchQty:144,monthlyAvg:698,net:3680,skuMin:307,skuMax:606},false) === "ORDER NOW"]);
+checks.push(["planner status: Min/Max rule when switch on", __test.pho({availInv:472,salesQty:108,purchQty:144,monthlyAvg:698,net:3680,skuMin:307,skuMax:606},true) === "OK"]);
+__test.tmin(false); checks.push(["table status: usage rule when switch off", __test.ho({od:{availInv:472,salesQty:108,purchQty:144},dv:{monthly_avg:698},mm:{min:307,max:606},net6:3680}) === "ORDER NOW"]);
+__test.tmin(true); checks.push(["table status: Min/Max rule when switch on", __test.ho({od:{availInv:472,salesQty:108,purchQty:144},dv:{monthly_avg:698},mm:{min:307,max:606},net6:3680}) === "OK"]); __test.tmin(false);
 checks.push(["orderToMin multiple rounds up (need->2304)", __test.otm({availInv:0,salesQty:50,purchQty:0},{min:0.5,max:0,mult:2304}).buy === 2304]);
 __test.tExtra("minorder");
 checks.push(["Reorder policy chip renders ON by default", __test.chips().indexOf("Reorder policy") !== -1 && __test.chips().indexOf("toggleReorderPolicy()") !== -1]);

@@ -4090,8 +4090,23 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
         }
 
         // Health classification (same rules as Priority Lanes)
+        // Status while "Order to Min" is switched on: it follows the Wiise Min/Max levels,
+        // the same rule as the Order Qty column, instead of months of cover.
+        // ORDER NOW = stock position at or below Min · OVER = on hand above Max ·
+        // NO MIN = no Min level set · otherwise OK.
+        function minMaxHealth(inv, so, po, min, max, cover) {
+            if (!(min > 0)) return { key: 'nomin', label: 'NO MIN', color: '#757575', rank: 4, cover };
+            if ((inv - so + po) <= min) return { key: 'order', label: 'ORDER NOW', color: '#c62828', rank: 0, cover };
+            if (max > 0 && inv > max) return { key: 'over', label: 'OVER', color: '#6a1b9a', rank: 3, cover };
+            return { key: 'ok', label: 'OK', color: '#2e7d32', rank: 2, cover };
+        }
         function healthOf(r) {
             if (!r.od) return { key: 'ok', label: 'OK', color: '#2e7d32', rank: 2 };
+            if (tableExtras.minorder) {
+                const m = r.dv.monthly_avg || 0;
+                return minMaxHealth(r.od.availInv, r.od.salesQty, r.od.purchQty, r.mm ? r.mm.min : 0, r.mm ? r.mm.max : 0,
+                    m > 0 ? (r.od.availInv + r.od.purchQty - r.od.salesQty) / m : Infinity);
+            }
             const monthly = r.dv.monthly_avg || 0;
             const cover = monthly > 0 ? (r.od.availInv + r.od.purchQty - r.od.salesQty) / monthly : Infinity;
             const overMax = r.mm && r.mm.max > 0 && r.od.availInv > r.mm.max;
@@ -6017,7 +6032,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
             const key = plannerSort.key;
             const dir = plannerSort.dir === 'asc' ? 1 : -1;
             const val = key === 'per' ? (r) => r[plannerPerKey()]
-                : key === 'status' ? (r) => plannerHealthOf(r).rank
+                : key === 'status' ? (r) => plannerHealthOf(r, plannerExtras.minorder).rank
                 : key === 'netMin' ? (r) => {
                     const o = orderToMin({ availInv: r.availInv, salesQty: r.salesQty, purchQty: r.purchQty },
                         r.skuMin != null && r.skuMin > 0 ? { min: r.skuMin, max: r.skuMax || 0, mult: r.skuMult || 0 } : null);
@@ -6043,7 +6058,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
             'Round up': '<strong>Round up</strong>Shows usage and forecast quantities as whole units, always rounded up (10.2 → 11), instead of one decimal place.',
             'Reorder policy': '<strong>Reorder policy</strong>Items with Reordering Policy = Order in Wiise are back-to-back specials we never stock.<em>ON: hidden unless they have open sales-order quantity. OFF: all shown.</em>',
             'Stock gauge': '<strong>Stock gauge</strong>Adds a small bar to the Inventory column: the shaded band is Min → Max from Wiise, the marker is stock on hand. Red = below Min, purple = above Max. Only for items with a Max set.',
-            'Status': '<strong>Status</strong>Adds a status tag and a coloured stripe on each row, based on months of cover = (on hand + on PO − on SO) ÷ monthly average.<em>For a 6M period: ORDER NOW = needs ordering and under 1 month · WATCH = 1–3 months · OK · OVER = above Max or 12+ months.</em>',
+            'Status': '<strong>Status</strong>Adds a status tag and a coloured stripe on each row, based on months of cover = (on hand + on PO − on SO) ÷ monthly average.<em>For a 6M period: ORDER NOW = needs ordering and under 1 month · WATCH = 1–3 months · OK · OVER = above Max or 12+ months.</em><em>With Order to Min switched on it follows the Wiise levels instead: ORDER NOW = stock at or below Min · OVER = on hand above Max · NO MIN = no Min set · otherwise OK.</em>',
         };
         function plannerChip(active, onclick, label) {
             const style = active
@@ -6155,10 +6170,12 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
             const H = plannerState.months || 6;
             return { order: H / 6, watch: H / 2, over: 2 * H };
         }
-        function plannerHealthOf(r) {
+        // byMinMax: the Order Planner tables pass their Order to Min switch; Priority Lanes never do.
+        function plannerHealthOf(r, byMinMax) {
             const cuts = plannerLaneCuts();
             const monthly = r.monthlyAvg || 0;
             const cover = monthly > 0 ? (r.availInv + r.purchQty - r.salesQty) / monthly : Infinity;
+            if (byMinMax) return minMaxHealth(r.availInv, r.salesQty, r.purchQty, r.skuMin || 0, r.skuMax || 0, cover);
             const overMax = r.skuMax != null && r.skuMax > 0 && r.availInv > r.skuMax;
             if (overMax || (monthly > 0 && cover >= cuts.over)) return { key: 'over', label: 'OVER', color: '#6a1b9a', rank: 3, cover };
             if (r.net > 0 && cover < cuts.order) return { key: 'order', label: 'ORDER NOW', color: '#c62828', rank: 0, cover };
@@ -6236,7 +6253,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
         function plannerTableRow(r, withVendor) {
             const td = 'padding:5px 10px;border-bottom:1px solid #eee;font-size:12px;';
             const tdR = td + 'text-align:right;';
-            const st = plannerExtras.status ? plannerHealthOf(r) : null;
+            const st = plannerExtras.status ? plannerHealthOf(r, plannerExtras.minorder) : null;
             const o = plannerExtras.minorder
                 ? orderToMin({ availInv: r.availInv, salesQty: r.salesQty, purchQty: r.purchQty },
                     r.skuMin != null && r.skuMin > 0 ? { min: r.skuMin, max: r.skuMax || 0, mult: r.skuMult || 0 } : null)
@@ -7743,7 +7760,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
     const COL = {
         item_no: B('Item No.', 'The Wiise item code.', 'Click it to open the item window: monthly history, every forecast method, stock & orders and usage by branch.'),
         description: B('Description', 'The item name from the Wiise item card.'),
-        status: B('Status', 'Quick health check from months of cover = (on hand + on PO − on SO) ÷ monthly average.', 'ORDER NOW = needs ordering, under 1 month · WATCH = 1–3 months · OK · OVER = above Max or 12+ months. The coloured stripe on the row matches.'),
+        status: B('Status', 'Quick health check from months of cover = (on hand + on PO − on SO) ÷ monthly average.', 'ORDER NOW = needs ordering, under 1 month · WATCH = 1–3 months · OK · OVER = above Max or 12+ months. The coloured stripe on the row matches. With Order to Min switched on it follows the Wiise levels instead: ORDER NOW = stock (on hand − on SO + on PO) at or below Min · OVER = on hand above Max · NO MIN = no Min set · otherwise OK.'),
         usage: B('Usage', 'What has actually been used in the Date From → Date To range. Click the header to collapse/expand the group.'),
         total_usage_12m: B('Total (months)', 'Units used in the date range: sales shipped (minus customer returns) plus parts consumed in assemblies. The number in brackets is how many months the range covers.'),
         monthly_avg: B('Avg / Month', 'The monthly usage rate the forecast is built on.', 'Standard = Total ÷ months. The other methods give their own monthly figure (e.g. WMA leans on recent months).'),
