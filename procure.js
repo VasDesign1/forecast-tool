@@ -290,7 +290,7 @@ const PROC = (function () {
             const mult = r.skuMult > 1 ? r.skuMult : 0;
             const buy = mult ? Math.ceil(need / mult) * mult : need;
             rows.push({ item: r.itemNo, desc: r.description, vendor: r.vendorNo, vl: vlabel(r.vendorNo), inv: r.availInv, so: r.salesQty, po: r.purchQty,
-                min: r.skuMin, monthly: monthly, cover: daily > 0 ? pos / monthly : null, lead: ld.d, leadSrc: ld.src,
+                min: r.skuMin, max: r.skuMax, monthly: monthly, cover: daily > 0 ? pos / monthly : null, lead: ld.d, leadSrc: ld.src,
                 orderIn: isFinite(orderIn) ? Math.floor(orderIn) : 9999, buy: buy, mult: mult, unit: cost(r.itemNo), val: buy * cost(r.itemNo) });
         }
         return rows;
@@ -307,6 +307,7 @@ const PROC = (function () {
         { k: "so", t: "On SO", n: 1, h: "Quantity on open sales orders." },
         { k: "po", t: "On PO", n: 1, h: "Quantity already on open purchase orders." },
         { k: "min", t: "Min", n: 1, h: "Reorder point from the stockkeeping unit in Wiise." },
+        { k: "max", t: "Max", n: 1, h: "Maximum inventory from the stockkeeping unit in Wiise. Shown for reference; the suggested quantity does not use it." },
         { k: "monthly", t: "Use / Month", n: 1, h: "Average monthly usage under the selected forecast method, including the Increase %." },
         { k: "cover", t: "Cover (Months)", n: 1, h: "How long stock on hand plus purchase orders, less sales orders, lasts at the monthly usage.", f: function (r) { return r.cover == null ? "-" : r.cover.toFixed(1); } },
         { k: "lead", t: "Lead (Days)", n: 1, h: "Days from order to arrival: typed in on the Vendors tab, else measured from past receipts, else " + DEFAULT_LEAD + " days.", f: function (r) { return r.lead + ' <span style="color:#888;font-size:10.5px;">' + esc(r.leadSrc) + "</span>"; }, csv: function (r) { return r.lead; } },
