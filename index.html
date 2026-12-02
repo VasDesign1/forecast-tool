@@ -3764,12 +3764,17 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
             }
             return { min: mn, max: mx, mult: mult };
         }
-        // "Order to Min" quantity: how many to buy so the stock position reaches the
-        // SKU minimum. Position = inventory − on SO + on PO; rounded UP to the order
-        // multiple when the SKU carries one (e.g. DB only ships in lots of 2,304).
+        // "Order to Min" quantity: once the stock position is at or below the SKU
+        // minimum, buy enough to bring it up to the SKU MAXIMUM (min 5, max 10,
+        // position 4 -> order 6). Above the Min nothing is ordered. With no Max set
+        // (or a Max below the Min) it tops up to the Min as before.
+        // Position = inventory − on SO + on PO; rounded UP to the order multiple
+        // when the SKU carries one (e.g. DB only ships in lots of 2,304).
         function orderToMin(od, mm) {
             if (!od || !mm || !(mm.min > 0)) return null;
-            const need = Math.max(0, Math.ceil(mm.min - (od.availInv - od.salesQty + od.purchQty)));
+            const pos = od.availInv - od.salesQty + od.purchQty;
+            const target = mm.max > mm.min ? mm.max : mm.min;
+            const need = pos <= mm.min ? Math.max(0, Math.ceil(target - pos)) : 0;
             const mult = mm.mult > 1 ? mm.mult : 0;
             const buy = (need > 0 && mult) ? Math.ceil(need / mult) * mult : need;
             return { need, buy, mult };
@@ -4146,7 +4151,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
                 stockCols.push({ key: 'qty_sales_order', label: 'On SO' }, { key: 'qty_purch_order', label: 'On PO' });
                 groups.push({ id: 'stock', label: 'Stock & Orders' + locLabel, summary: 'avail_inv', cols: stockCols });
                 // "Order to Min" swaps the forecast-based 3M/6M/12M netting for a single
-                // column: buy enough to bring the stock position back up to the SKU Min.
+                // column: once at or below the SKU Min, buy enough to reach the SKU Max.
                 if (tableExtras.minorder) {
                     groups.push({ id: 'net', label: 'Net to Purchase (to Min)' + locLabel, summary: 'net_min', cols: [
                         { key: 'net_min', label: 'Order Qty' },
@@ -6034,7 +6039,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
             'Linear Regression': '<strong>Linear Regression — trend line</strong>Draws a straight line through every complete month and carries it forward. Use for items clearly growing or shrinking; one unusual month can tilt the line.<em>e.g. sales climbing 50 → 150 over a year keeps climbing in the forecast. Skips the current, unfinished month.</em>',
             'Exp. Smoothing': '<strong>Exp. Smoothing — Holt\'s method</strong>Follows the current level and trend, leaning on recent months but smoothing out spikes. A middle ground: reacts faster than Linear Regression without jumping on one big month.<em>e.g. demand jumps 80 → 120: the forecast moves up to about 108, not straight to 120. Skips the current, unfinished month.</em>',
             'Seasonal': '<strong>Seasonal — monthly pattern + trend</strong>Learns each calendar month\'s usual share of sales (e.g. heating parts peak in winter), finds the underlying trend, then forecasts month by month with that pattern added back. Needs 6+ complete months; best with 12+.<em>e.g. baseline 100/month with a winter index of 1.8 → 180 forecast for that month.</em>',
-            'Order to Min': '<strong>Order to Min</strong>Adds an Order Qty column: how many to buy to bring stock back up to the Min level set in Wiise — Min − (on hand − on sales orders + on purchase orders), rounded up to the order multiple. Items with no Min show “-”.',
+            'Order to Min': '<strong>Order to Min</strong>Adds an Order Qty column. When stock (on hand − on sales orders + on purchase orders) is at or below the Min level set in Wiise, it shows how many to buy to bring it up to the Max level, rounded up to the order multiple. Above the Min it shows 0. Items with no Max top up to the Min; items with no Min show “-”.',
             'Round up': '<strong>Round up</strong>Shows usage and forecast quantities as whole units, always rounded up (10.2 → 11), instead of one decimal place.',
             'Reorder policy': '<strong>Reorder policy</strong>Items with Reordering Policy = Order in Wiise are back-to-back specials we never stock.<em>ON: hidden unless they have open sales-order quantity. OFF: all shown.</em>',
             'Stock gauge': '<strong>Stock gauge</strong>Adds a small bar to the Inventory column: the shaded band is Min → Max from Wiise, the marker is stock on hand. Red = below Min, purple = above Max. Only for items with a Max set.',
@@ -7758,7 +7763,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
         net_6m: B('Net to Purchase 6M', 'Forecast 6M + On SO − Inventory − On PO, rounded up. 0 means stock and orders already cover it.'),
         net_12m: B('Net to Purchase 12M', 'Forecast 12M + On SO − Inventory − On PO, rounded up. 0 means stock and orders already cover it.'),
         net_custom: B('Net to Purchase (custom period)', 'Custom-period forecast + On SO − Inventory − On PO, rounded up.'),
-        net_min: B('Order Qty (to Min)', 'How many to buy to bring stock back up to Min: Min − (on hand − on SO + on PO), rounded up to the order multiple.', 'Small grey “need” = the exact shortfall before rounding to the multiple.'),
+        net_min: B('Order Qty (to Min)', 'Once stock (on hand − on SO + on PO) is at or below Min, how many to buy to bring it up to Max: Max − (on hand − on SO + on PO), rounded up to the order multiple. Above Min it is 0. With no Max set it tops up to Min.', 'Small grey “need” = the exact shortfall before rounding to the multiple.'),
         // planner keys
         itemNo: null, vendorNo: B('Vendor', 'The item’s current vendor from the Wiise item card.'),
         availInv: B('On Hand', 'Stock on hand from Wiise (for the selected branches).'),
