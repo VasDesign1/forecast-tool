@@ -4,10 +4,13 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Item Demand Forecast Tool (Wiise Connected)</title>
+    <!-- Styled Excel writer (bold/filled header rows in exports). Kept under its own name so the reader below is untouched. -->
+    <script src="vendor/xlsx-js-style.bundle.js?v=1"></script>
+    <script id="xlsxStyleBoot">window.XLSX_STYLE = window.XLSX;</script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
     <script src="https://alcdn.msauth.net/browser/2.38.0/js/msal-browser.min.js"></script>
     <script src="bc-fetchers.js?v=10"></script>
-    <script src="procure.js?v=6"></script>
+    <script src="procure.js?v=7"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;500;600;700&family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600;700;900&family=JetBrains+Mono:wght@400;500;700&family=Space+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
@@ -1393,7 +1396,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
                     </div>
                 </div>
                 <div class="fgroup ws-hide" style="justify-content:flex-end;">
-                    <button class="btn btn-outline export-btn" onclick="exportCSV()">Export CSV</button>
+                    <button class="btn btn-outline export-btn" onclick="exportCSV()">Export to Excel</button>
                     <button class="btn btn-primary" onclick="openOrderPlanner()" style="padding:8px 14px;">Order Planner</button>
                 </div>
                 <!-- Tab view only: tool-wide Method / Horizon / Period+Group filters -->
@@ -1407,7 +1410,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
         <div id="wsTabs" style="display:none;align-items:center;gap:8px;flex-wrap:wrap;">
             <span id="wsTabBtns" style="display:flex;gap:8px;flex-wrap:wrap;"></span>
             <span style="margin-left:auto;display:flex;gap:8px;">
-                <button class="btn btn-outline" id="wsExportCsvBtn" onclick="wsExportCSV()" style="padding:8px 14px;">Export CSV</button>
+                <button class="btn btn-outline" id="wsExportCsvBtn" onclick="wsExportCSV()" style="padding:8px 14px;">Export to Excel</button>
                 <button class="btn btn-outline" id="wsExportPoBtn" onclick="exportContainerPO()" style="padding:8px 14px;color:#1565c0;border-color:#1565c0;">Export to Excel for PO</button>
             </span>
         </div>
@@ -1609,7 +1612,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
                     <span style="display:flex;gap:10px;align-items:center;">
                         <span id="plannerVendorExtras"></span>
                         <button type="button" id="plannerVendorContainerBtn" class="btn btn-outline" style="padding:5px 12px;font-size:12px;color:#7b1fa2;border-color:#7b1fa2;" onclick="toggleVendorContainerPlanner()">Container Planner</button>
-                        <button type="button" class="btn btn-outline" style="padding:5px 12px;font-size:12px;" onclick="plannerVendorExportCSV()">Export CSV</button>
+                        <button type="button" class="btn btn-outline" style="padding:5px 12px;font-size:12px;" onclick="plannerVendorExportCSV()">Export to Excel</button>
                         <button type="button" id="plannerVendorMaxBtn" onclick="toggleVendorMax()" style="background:white;border:1px solid #ccc;border-radius:6px;padding:4px 10px;font-size:12px;cursor:pointer;color:#444;">&#x26F6; Full screen</button>
                         <span style="cursor:pointer;font-size:22px;color:#999;" onclick="closePlannerVendor()">&times;</span>
                     </span>
@@ -6120,7 +6123,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
                         + '<span style="display:inline-block;width:14px;"></span>'
                         + plannerChip(!!plannerExtras.gauge, "togglePlannerExtra('gauge')", 'Stock gauge') + ' '
                         + plannerChip(!!plannerExtras.status, "togglePlannerExtra('status')", 'Status') + ' ' : '')
-                    + '<button type="button" class="btn btn-outline" style="padding:6px 12px;font-size:12px;" onclick="plannerExportCSV()">Export CSV</button>'
+                    + '<button type="button" class="btn btn-outline" style="padding:6px 12px;font-size:12px;" onclick="plannerExportCSV()">Export to Excel</button>'
                     + '</div>';
             }
             ch += '</div>';
@@ -6409,7 +6412,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
                     + (lanesVendor ? '<span class="vendor-clear" onclick="setLanesVendor(\'\')">&times;</span>' : '')
                     + '<div class="vendor-dropdown" id="lanesVendorDD" onmousedown="event.preventDefault()"></div>'
                     + '</span> ')
-                + (wsMode ? '' : ' <button type="button" class="btn btn-outline" style="padding:6px 12px;font-size:12px;" onclick="lanesExportCSV()">Export CSV</button>')
+                + (wsMode ? '' : ' <button type="button" class="btn btn-outline" style="padding:6px 12px;font-size:12px;" onclick="lanesExportCSV()">Export to Excel</button>')
                 + '</span>';
             sm += '</div>';
             document.getElementById('plannerSummary').innerHTML = sm;
@@ -6498,19 +6501,17 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
             }
             if (out.length === 0) { alert('Nothing to export.'); return; }
             const laneRank = { 'ORDER NOW': 0, 'WATCH': 1, 'HEALTHY': 2, 'OVERSTOCKED': 3 };
-            out.sort((a, b) => laneRank[a.lane] - laneRank[b.lane] || b.r.net - a.r.net);
-            const q = (v) => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+            // lanes stay in priority order; items A to Z inside each lane
+            out.sort((a, b) => laneRank[a.lane] - laneRank[b.lane] || xlNatCmp(a.r.itemNo, b.r.itemNo));
             const s = plannerState;
-            let csv = ['Lane', 'Item No', 'Description', 'Vendor', 'Cover (months)', 'Net (' + s.months + 'M)', 'Inventory', 'On SO', 'On PO', 'SKU Min', 'SKU Max'].map(q).join(',') + '\n';
-            for (const e of out) {
-                csv += [e.lane, e.r.itemNo, e.r.description || '', e.r.vendorNo ? vendorDisplayLabel(e.r.vendorNo) : '',
+            const headers = ['Lane', 'Item No', 'Description', 'Vendor', 'Cover (months)', 'Net (' + s.months + 'M)', 'Inventory', 'On SO', 'On PO', 'SKU Min', 'SKU Max'];
+            const xrows = out.map(e => [e.lane, xlItemCode(e.r.itemNo), e.r.description || '', e.r.vendorNo ? vendorDisplayLabel(e.r.vendorNo) : '',
                     isFinite(e.st.cover) ? Math.round(e.st.cover * 10) / 10 : '',
                     Math.ceil(e.r.net), e.r.availInv, e.r.salesQty, e.r.purchQty,
-                    e.r.skuMin != null ? e.r.skuMin : '', e.r.skuMax != null ? e.r.skuMax : ''].map(q).join(',') + '\n';
-            }
-            plannerDownloadCSV(csv, 'priority-lanes-' + s.months + 'm-' + s.method
+                    e.r.skuMin != null ? e.r.skuMin : '', e.r.skuMax != null ? e.r.skuMax : '']);
+            xlExport('priority-lanes-' + s.months + 'm-' + s.method
                 + (s.locations.length ? '-loc' + plannerLocLabel() : '')
-                + (lanesVendor ? '-' + (lanesVendor === '__none__' ? 'no-vendor' : lanesVendor) : '') + '.csv');
+                + (lanesVendor ? '-' + (lanesVendor === '__none__' ? 'no-vendor' : lanesVendor) : '') + '.xlsx', 'Priority Lanes', headers, xrows);
         }
 
         // ---- Single-vendor drill-down popup ----
@@ -6664,44 +6665,85 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
             if (btn) btn.textContent = 'Container Planner';
         }
 
-        // ---- CSV exports ----
-        function plannerBuildCSV(rows) {
+        // ---- Excel exports ----
+        // Every export: top row bold + highlighted with filter arrows, columns sized to
+        // their widest entry, rows A to Z (vendor first where the sheet leads with one).
+        function xlNatCmp(a, b) {
+            a = String(a == null ? '' : a).trim(); b = String(b == null ? '' : b).trim();
+            const ea = a === '' || a === 'No vendor', eb = b === '' || b === 'No vendor';
+            if (ea !== eb) return ea ? 1 : -1;                       // blanks / "No vendor" go last
+            const na = /^\d+(\.\d+)?$/.test(a), nb = /^\d+(\.\d+)?$/.test(b);
+            if (na && nb) return parseFloat(a) - parseFloat(b) || a.localeCompare(b);
+            if (na !== nb) return na ? -1 : 1;                       // number-only codes first, as Excel sorts them
+            return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+        }
+        // Number-only item codes become real numbers (no leading zero, so nothing is lost).
+        function xlItemCode(v) { const s = String(v == null ? '' : v); return /^[1-9]\d{0,14}$/.test(s) ? Number(s) : s; }
+        function xlLib() { return window.XLSX_STYLE || XLSX; }
+        function xlHeader(ws, headerRow, nCols, lastRow) {
+            const X = xlLib();
+            for (let c = 0; c < nCols; c++) {
+                const ref = X.utils.encode_cell({ r: headerRow, c: c });
+                if (!ws[ref]) ws[ref] = { t: 's', v: '' };
+                ws[ref].s = { font: { bold: true }, fill: { patternType: 'solid', fgColor: { rgb: 'DCE6F1' } }, alignment: { vertical: 'center' } };
+                // a sheet that already has widths: keep room for the bold title + filter arrow
+                const col = ws['!cols'] && ws['!cols'][c];
+                if (col && col.wch < String(ws[ref].v == null ? '' : ws[ref].v).length + 5) col.wch = String(ws[ref].v).length + 5;
+            }
+            ws['!autofilter'] = { ref: X.utils.encode_range({ s: { r: headerRow, c: 0 }, e: { r: Math.max(lastRow, headerRow), c: nCols - 1 } }) };
+        }
+        function xlAutoWidth(ws, aoa, headerRow) {
+            const w = [];
+            for (let r = 0; r < aoa.length; r++) {
+                const row = aoa[r] || [];
+                for (let c = 0; c < row.length; c++) {
+                    if (row[c] == null) continue;
+                    const len = String(row[c]).length + (r === headerRow ? 5 : 2);   // header: room for bold text + filter arrow
+                    if (!w[c] || len > w[c]) w[c] = len;
+                }
+            }
+            const cols = [];
+            for (let c = 0; c < w.length; c++) cols.push({ wch: Math.min(Math.max(w[c] || 8, 8), 90) });
+            ws['!cols'] = cols;
+        }
+        function xlExport(fileName, sheetName, headers, rows, sortIdx) {
+            const X = xlLib();
+            if (sortIdx && sortIdx.length) {
+                rows.sort((a, b) => { for (const i of sortIdx) { const d = xlNatCmp(a[i], b[i]); if (d) return d; } return 0; });
+            }
+            const aoa = [headers].concat(rows.map(r => r.map(v => (v === '' || v == null || (typeof v === 'number' && !isFinite(v))) ? null : v)));
+            const ws = X.utils.aoa_to_sheet(aoa);
+            xlHeader(ws, 0, headers.length, rows.length);
+            xlAutoWidth(ws, aoa, 0);
+            const wb = X.utils.book_new();
+            X.utils.book_append_sheet(wb, ws, String(sheetName || 'Export').replace(/[\\\/?*\[\]:]/g, ' ').slice(0, 31));
+            X.writeFile(wb, fileName);
+        }
+        function plannerBuildRows(rows) {
             const s = plannerState;
             const perKey = plannerPerKey();
             const perLabel = s.period === 'weekly' ? 'Order Per Week' : 'Order Per Month';
             const hasSku = !!locData.sku;
-            const lines = ['Vendor,Item No.,Description,Forecast ' + s.months + 'M' + increaseTag() + ',On Hand,' + (hasSku ? 'Min Qty,Max Qty,' : '') + 'On PO,On SO,Net To Order,' + perLabel];
-            for (const r of rows) {
-                const vend = r.vendorNo ? vendorDisplayLabel(r.vendorNo) : 'No vendor';
-                lines.push('"' + vend.replace(/"/g, '""') + '","' + r.itemNo.replace(/"/g, '""') + '","' + r.description.replace(/"/g, '""') + '",'
-                    + Math.round(r.forecast) + ',' + Math.round(r.availInv) + ','
-                    + (hasSku ? ((r.skuMin == null ? '' : Math.round(r.skuMin)) + ',' + (r.skuMax == null ? '' : Math.round(r.skuMax)) + ',') : '')
-                    + Math.round(r.purchQty) + ',' + Math.round(r.salesQty) + ',' + Math.round(r.net) + ',' + r[perKey]);
-            }
-            return lines.join('\n');
-        }
-        function plannerDownloadCSV(csv, name) {
-            const blob = new Blob([csv], { type: 'text/csv' });
-            const a = document.createElement('a');
-            a.href = URL.createObjectURL(blob);
-            a.download = name;
-            a.click();
-            URL.revokeObjectURL(a.href);
+            const headers = ['Vendor', 'Item No.', 'Description', 'Forecast ' + s.months + 'M' + increaseTag(), 'On Hand'].concat(hasSku ? ['Min Qty', 'Max Qty'] : [], ['On PO', 'On SO', 'Net To Order', perLabel]);
+            const out = rows.map(r => [r.vendorNo ? vendorDisplayLabel(r.vendorNo) : 'No vendor', xlItemCode(r.itemNo), r.description, Math.round(r.forecast), Math.round(r.availInv)]
+                .concat(hasSku ? [r.skuMin == null ? '' : Math.round(r.skuMin), r.skuMax == null ? '' : Math.round(r.skuMax)] : [],
+                    [Math.round(r.purchQty), Math.round(r.salesQty), Math.round(r.net), r[perKey]]));
+            return { headers: headers, rows: out };
         }
         function plannerExportCSV() {
             const s = plannerState;
-            const perKey = plannerPerKey();
             const rows = plannerFilteredRows();
             if (rows.length === 0) { alert('Nothing to order.'); return; }
-            rows.sort((a, b) => (a.vendorNo || 'zzz').localeCompare(b.vendorNo || 'zzz') || b[perKey] - a[perKey]);
-            plannerDownloadCSV(plannerBuildCSV(rows), 'order-planner-' + s.period + '-' + s.months + 'm-' + s.method + (s.locations.length ? '-loc' + plannerLocLabel() : '') + '.csv');
+            const b = plannerBuildRows(rows);
+            xlExport('order-planner-' + s.period + '-' + s.months + 'm-' + s.method + (s.locations.length ? '-loc' + plannerLocLabel() : '') + '.xlsx', 'Order Planner', b.headers, b.rows, [0, 1]);
         }
         function plannerVendorExportCSV() {
             const s = plannerState;
-            const rows = plannerSortRows(plannerVendorRows());
+            const rows = plannerVendorRows();
             if (rows.length === 0) { alert('Nothing to order from this vendor.'); return; }
             const tag = plannerVendorKey === '__none__' ? 'no-vendor' : plannerVendorKey;
-            plannerDownloadCSV(plannerBuildCSV(rows), 'order-planner-' + tag + '-' + s.period + '-' + s.months + 'm-' + s.method + (s.locations.length ? '-loc' + plannerLocLabel() : '') + '.csv');
+            const b = plannerBuildRows(rows);
+            xlExport('order-planner-' + tag + '-' + s.period + '-' + s.months + 'm-' + s.method + (s.locations.length ? '-loc' + plannerLocLabel() : '') + '.xlsx', 'Order Planner', b.headers, b.rows, [0, 1]);
         }
 
         function exportCSV() {
@@ -6721,17 +6763,11 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
                 headers.push('Qty on Sales Order' + locLabel, 'Qty on Purch. Order' + locLabel, 'Net to Purchase 3M' + incTag + locLabel, 'Net to Purchase 6M' + incTag + locLabel, 'Net to Purchase 12M' + incTag + locLabel);
             }
 
-            function csvSafe(s) {
-                s = String(s == null ? '' : s).replace(/"/g, '""');
-                if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
-                return '"' + s + '"';
-            }
-
-            let csv = headers.map(h => csvSafe(h)).join(',') + '\n';
+            const xrows = [];
             for (const item of filteredData) {
                 const dv = withIncrease(getDisplayValues(item));
                 let row = [
-                    csvSafe(item.item_no), csvSafe(item.description),
+                    xlItemCode(item.item_no), item.description,
                     dv.total_usage_12m, Math.round(dv.monthly_avg * 100) / 100,
                     dv.forecast_3m, dv.forecast_6m, dv.forecast_12m,
                 ];
@@ -6748,16 +6784,9 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
                         calcNet(dv.forecast_3m), calcNet(dv.forecast_6m), calcNet(dv.forecast_12m),
                     );
                 }
-                csv += row.join(',') + '\n';
+                xrows.push(row);
             }
-
-            const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8' });
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = 'forecast_export.csv';
-            a.click();
-            setTimeout(() => URL.revokeObjectURL(url), 10000);
+            xlExport('forecast_export.xlsx', 'Forecast', headers, xrows, [0]);
         }
         function autoFitColumns(ws, wsData) {
             const colWidths = [];
@@ -6822,9 +6851,11 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
             wsData.push([]);
 
             // Header row
+            const headerRow = wsData.length;
             wsData.push(['Item No.', 'Description', 'Net to Purchase (EACH)', 'Unit', 'Qty per Unit', 'Order (Units)', 'Order (EACH)', 'CBM/Each', 'Total CBM']);
 
-            // Data rows
+            // Data rows, items A to Z
+            exportData.sort((a, b) => xlNatCmp(a.itemNo, b.itemNo));
             for (const d of exportData) {
                 const hasBox = d.boxInfo && d.boxInfo.qtyPer > 1;
                 const unitName = hasBox ? d.boxInfo.code : 'EACH';
@@ -6844,12 +6875,14 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
             }
 
             // Create workbook
-            const ws = XLSX.utils.aoa_to_sheet(wsData);
+            const X = xlLib();
+            const ws = X.utils.aoa_to_sheet(wsData);
             autoFitColumns(ws, wsData);
-            const wb = XLSX.utils.book_new();
-            XLSX.utils.book_append_sheet(wb, ws, 'Container Plan');
+            xlHeader(ws, headerRow, 9, wsData.length - 1);   // bold header + filter arrows on the item table
+            const wb = X.utils.book_new();
+            X.utils.book_append_sheet(wb, ws, 'Container Plan');
 
-            XLSX.writeFile(wb, 'container_plan_' + (selectedVendor || 'all').replace(/[\\/:*?"<>|]/g, '_') + '.xlsx');
+            X.writeFile(wb,'container_plan_' + (selectedVendor || 'all').replace(/[\\/:*?"<>|]/g, '_') + '.xlsx');
         }
 
         function exportContainerPO() {
@@ -6872,7 +6905,10 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
                 return;
             }
 
+            poData.sort((a, b) => xlNatCmp(a.itemNo, b.itemNo));   // first column A to Z
+
             // Build worksheet: Item No., Description, Order (EACH), CBM/Each, Total CBM (formula)
+            const X = xlLib();
             const wsData = [];
             wsData.push(['Item No.', 'Description', 'Order (EACH)', 'CBM/Each', 'Total CBM']);
 
@@ -6891,7 +6927,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
             const lastDataRow = poData.length + 1; // +1 for header
             wsData.push([null, null, null, null, null]); // placeholder for sum formula
 
-            const ws = XLSX.utils.aoa_to_sheet(wsData);
+            const ws = X.utils.aoa_to_sheet(wsData);
 
             // Add formulas for Total CBM column (E) — C*D for each row
             for (let i = 0; i < poData.length; i++) {
@@ -6907,12 +6943,13 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
             ws['D' + sumRow] = { t: 's', v: 'TOTAL:' };
 
             autoFitColumns(ws, wsData);
-            const wb = XLSX.utils.book_new();
-            XLSX.utils.book_append_sheet(wb, ws, 'PO');
+            xlHeader(ws, 0, 5, poData.length);   // bold header + filter arrows; the TOTAL row stays outside the filter
+            const wb = X.utils.book_new();
+            X.utils.book_append_sheet(wb, ws, 'PO');
 
             const vendorLabel = selectedVendor ? vendorDisplayLabel(selectedVendor).replace(/[\\/:*?"<>|]/g, '_') : 'all';
             const sourceLabel = isIcoolExport ? '_' + icoolSourceFilter : '';
-            XLSX.writeFile(wb, 'PO_' + vendorLabel + sourceLabel + '.xlsx');
+            X.writeFile(wb, 'PO_' + vendorLabel + sourceLabel + '.xlsx');
         }
 
         function getDefaultUomData() {
@@ -7106,7 +7143,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
             const cb = document.getElementById('wsExportCsvBtn');
             if (cb) {
                 const cur = wsAllTabs().find(x => x.key === wsTab);
-                cb.textContent = (wsTab === 'container' || wsTab === 'predicted') ? 'Export to Excel' : 'Export CSV';
+                cb.textContent = 'Export to Excel';
                 cb.title = 'Exports the ' + (cur ? cur.label : '') + ' tab';
             }
         }

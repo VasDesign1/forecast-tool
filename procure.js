@@ -326,7 +326,7 @@ const PROC = (function () {
                 { l: "Order now", v: now.toLocaleString(), c: now ? "#c62828" : "#2e7d32", h: "Items already at or past their order-by date." },
                 { l: "Vendors", v: Object.keys(vs).length.toLocaleString(), h: "Vendors these items come from." },
                 { l: "Est. value", v: money(val), h: "Suggested quantities at unit cost. Items without a cost count as zero." },
-            ]) + note("An item is listed when its stock position (on hand − sales orders + purchase orders) will reach the Min before a new order could arrive. Lead time: typed in on the Vendors tab, else measured from past receipts, else " + DEFAULT_LEAD + " days. Export CSV gives a PO-ready list by vendor.")
+            ]) + note("An item is listed when its stock position (on hand − sales orders + purchase orders) will reach the Min before a new order could arrive. Lead time: typed in on the Vendors tab, else measured from past receipts, else " + DEFAULT_LEAD + " days. Export to Excel gives a PO-ready list by vendor.")
             + table("buy", BUY_COLS, rows, { k: "orderIn", d: 1 }));
     }
 
@@ -1028,24 +1028,32 @@ const PROC = (function () {
     }
     function exportCSV() {
         if (!S.last) return;
-        const q = function (v) { const s = String(v == null ? "" : v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+        const cols = S.last.cols;
         const strip = function (h) { const d = document.createElement("div"); d.innerHTML = h; return (d.textContent || "").trim(); };
-        const lines = [S.last.cols.map(function (c) { return q(c.t); }).join(",")];
-        for (const r of S.last.rows) {
-            lines.push(S.last.cols.map(function (c) {
-                if (c.csv) return q(c.csv(r));
-                if (c.n && !c.f) return q(r[c.k] == null ? "" : r[c.k]);
-                if (c.f) return q(strip(c.f(r)).replace(/^\$/, "").replace(/(\d),(?=\d{3})/g, "$1"));
-                return q(r[c.k]);
-            }).join(","));
-        }
+        // figures go in as real numbers so Excel can add and filter them
+        const num = function (c, v) {
+            if (typeof v === "number") return v;
+            const s = String(v == null ? "" : v);
+            if (c.k === "item") return xlItemCode(s);
+            return (c.n && /^-?\d+(\.\d+)?$/.test(s)) ? Number(s) : s;
+        };
+        const rows = S.last.rows.map(function (r) {
+            return cols.map(function (c) {
+                if (c.csv) return num(c, c.csv(r));
+                if (c.n && !c.f) return num(c, r[c.k] == null ? "" : r[c.k]);
+                if (c.f) return num(c, strip(c.f(r)).replace(/^\$/, "").replace(/(\d),(?=\d{3})/g, "$1"));
+                return num(c, r[c.k]);
+            });
+        });
+        // A to Z: vendor first when the sheet leads with one, then item; sheets with no item use their first column
+        const iItem = cols.findIndex(function (c) { return c.k === "item"; });
+        const sortIdx = [];
+        if (cols[0].k === "vl") sortIdx.push(0);
+        if (iItem !== -1) sortIdx.push(iItem);
+        if (sortIdx.indexOf(0) === -1) sortIdx.push(0);
         const tab = TABS.find(function (t) { return t.key === wsTab; });
-        const blob = new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
-        const a = document.createElement("a");
-        a.href = URL.createObjectURL(blob);
-        a.download = (tab ? tab.label : "procurement").replace(/[^A-Za-z0-9]+/g, "_") + "_" + TODAY + ".csv";
-        document.body.appendChild(a); a.click(); a.remove();
-        setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+        const label = tab ? tab.label : "Procurement";
+        xlExport(label.replace(/[^A-Za-z0-9]+/g, "_") + "_" + TODAY + ".xlsx", label, cols.map(function (c) { return c.t; }), rows, sortIdx);
     }
 
     // ---------- data in ----------
