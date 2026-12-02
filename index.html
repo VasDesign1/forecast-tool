@@ -4180,13 +4180,13 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
                 } else if (wsCustomM) {
                     groups.push({ id: 'net', label: 'Net to Purchase (' + wsCustomM + 'M' + wsPctTag + ')' + locLabel, summary: 'net_custom', cols: [
                         { key: 'net_custom', label: wsCustomM + 'M' },
-                    ]});
+                    ].concat(hasSku ? [{ key: 'sku_mult', label: 'Multiple' }] : []) });
                 } else {
                     groups.push({ id: 'net', label: 'Net to Purchase' + locLabel, summary: 'net_6m', cols: [
                         { key: 'net_3m', label: '3M' },
                         { key: 'net_6m', label: '6M' },
                         { key: 'net_12m', label: '12M' },
-                    ]});
+                    ].concat(hasSku ? [{ key: 'sku_mult', label: 'Multiple' }] : []) });   // order multiple, for reference (figures are not rounded to it)
                 }
             }
             function visCols(g) {
