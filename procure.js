@@ -29,7 +29,7 @@ const PROC = (function () {
     let loading = false;
     const S = {
         sort: {}, pages: {}, last: null,
-        poFilter: "all", buyWindow: 14, runwayAll: false, runwayWeeks: 12,
+        poFilter: "all", poItem: null, poKeep: false, buyWindow: 14, runwayAll: false, runwayWeeks: 12,
         trNoMin: false, mmAll: false, slowMonths: 6, slowCat: "all", vendor: null, backFilter: "all",
     };
     let leadOv = {};
@@ -60,6 +60,11 @@ const PROC = (function () {
     function badge(text, color) { return '<span style="display:inline-block;padding:2px 8px;border-radius:10px;font-size:10.5px;font-weight:700;color:white;background:' + color + ';white-space:nowrap;">' + esc(text) + "</span>"; }
     function locs() { return (typeof selectedLocations !== "undefined" && selectedLocations) ? selectedLocations : []; }
     function inLoc(l) { const L = locs(); return L.length === 0 || L.indexOf(l) !== -1; }
+    // Replenishment filter (index.html): a line counts when its item is set to a ticked
+    // Replenishment System at that branch; otherwise the Location filter decides.
+    function replOn() { return typeof replActive === "function" && replActive(); }
+    function lineOK(item, l) { return replOn() ? replHas(item, l) : inLoc(l); }
+    function itemOK(item) { return !replOn() || replMatch(item); }
     function vendorOK(v) { return !selectedVendor || v === selectedVendor; }
     function itemVendor(item) { return (vendorMapping[item] || [])[0] || ""; }
     function itemVendorOK(item) { return !selectedVendor || (vendorMapping[item] || []).indexOf(selectedVendor) !== -1; }
@@ -154,7 +159,7 @@ const PROC = (function () {
         return "";
     }
     // cols: { k, t, n (numeric), f(row) → html, v(row) → sort value, h help, csv(row) }
-    function table(id, cols, rows, defSort) {
+    function table(id, cols, rows, defSort, hl) {
         const st = S.sort[id] || (S.sort[id] = defSort || { k: cols[0].k, d: 1 });
         const col = cols.find(function (c) { return c.k === st.k; }) || cols[0];
         const val = function (r) { const x = col.v ? col.v(r) : r[col.k]; return x == null ? (col.n ? -Infinity : "") : x; };
@@ -175,7 +180,7 @@ const PROC = (function () {
         const n = Math.min(rows.length, lim);
         for (let i = 0; i < n; i++) {
             const r = rows[i];
-            h += "<tr>";
+            h += (hl && hl(r)) ? '<tr style="background:#fff8e1;box-shadow:inset 3px 0 0 #f9a825;">' : "<tr>";
             for (const c of cols) {
                 const raw = c.f ? c.f(r) : (c.n ? qty(r[c.k]) : esc(r[c.k] == null ? "" : r[c.k]));
                 h += "<td" + (c.n ? ' style="text-align:right;"' : "") + ">" + raw + "</td>";
@@ -198,9 +203,10 @@ const PROC = (function () {
     function poRows(vendorOnly) {
         const rows = [];
         for (const r of (D.po || [])) {
-            if (vendorOnly ? r[1] !== vendorOnly : (!inLoc(r[3]) || !vendorOK(r[1]))) continue;
             const d = r[9] || desc(r[2]);
-            if (!vendorOnly && !match(r[2], d, r[0] + " " + vname(r[1]))) continue;
+            if (vendorOnly) { if (r[1] !== vendorOnly) continue; }
+            else if (S.poItem) { if (r[2] !== S.poItem || !lineOK(r[2], r[3])) continue; }   // opened from an On PO figure
+            else if (!lineOK(r[2], r[3]) || !vendorOK(r[1]) || !match(r[2], d, r[0] + " " + vname(r[1]))) continue;
             const head = (D.poHead && D.poHead[r[0]]) || {};
             const late = r[8] ? dDiff(TODAY, r[8]) : null;
             rows.push({ doc: r[0], vendor: r[1], vl: vlabel(r[1]), od: head.od || "", item: r[2], desc: d, loc: r[3],
@@ -232,7 +238,16 @@ const PROC = (function () {
         const miss = missing("po", "Open purchase orders");
         if (miss) return shell("Purchase Orders", "", "", miss);
         const all = poRows();
-        const f = S.poFilter;
+        const f = S.poItem ? "all" : S.poFilter;
+        let focus = "";
+        if (S.poItem) {
+            let out = 0;
+            for (const r of all) out += r.out;
+            focus = '<div style="margin:10px 18px 0;padding:9px 12px;border-radius:6px;background:#fff8e1;border:1px solid #ffe082;color:#8d6e00;font-size:12.5px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;">'
+                + "<span>Open purchase order lines for <strong>" + esc(S.poItem) + "</strong>" + (desc(S.poItem) ? " · " + esc(desc(S.poItem)) : "")
+                + (all.length ? " — " + all.length + (all.length === 1 ? " line, " : " lines, ") + qty(out) + " still to arrive" : " — no open lines in the purchasing data for the branches shown") + "</span>"
+                + '<button type="button" onclick="PROC.clearPO()" style="margin-left:auto;padding:5px 12px;border-radius:6px;border:1px solid #1a237e;background:#1a237e;color:white;cursor:pointer;font-size:12px;">Show all purchase orders</button></div>';
+        }
         const rows = all.filter(function (r) {
             if (f === "overdue") return r.late > 0;
             if (f === "week") return r.late != null && r.late <= 0 && r.late >= -7;
@@ -240,16 +255,23 @@ const PROC = (function () {
         });
         const docs = {}; let val = 0, od = 0, odVal = 0, wk = 0;
         for (const r of all) { docs[r.doc] = 1; val += r.val; if (r.late > 0) { od++; odVal += r.val; } if (r.late != null && r.late <= 0 && r.late >= -7) wk++; }
-        const controls = chip(f === "all", "set('poFilter','all')", "All") + chip(f === "overdue", "set('poFilter','overdue')", "Overdue") + chip(f === "week", "set('poFilter','week')", "Due in 7 days");
+        const controls = S.poItem ? "" : chip(f === "all", "set('poFilter','all')", "All") + chip(f === "overdue", "set('poFilter','overdue')", "Overdue") + chip(f === "week", "set('poFilter','week')", "Due in 7 days");
         return shell("Purchase Orders", rows.length.toLocaleString() + " open lines" + (asOf ? " · " + esc(asOf) : ""), controls,
-            tiles([
+            focus + tiles([
                 { l: "Open orders", v: Object.keys(docs).length.toLocaleString(), h: "Purchase orders with something still to arrive." },
                 { l: "Open lines", v: all.length.toLocaleString(), h: "Order lines with a quantity still outstanding." },
                 { l: "On order", v: money(val), h: "Cost of everything still to arrive, before GST." },
                 { l: "Overdue lines", v: od.toLocaleString(), c: od ? "#c62828" : "#2e7d32", h: "Lines whose expected receipt date has passed. Worth " + money(odVal) + "." },
                 { l: "Due in 7 days", v: wk.toLocaleString(), c: "#e65100", h: "Lines expected within the next week." },
-            ]) + table("po", PO_COLS, rows, { k: "late", d: -1 }));
+            ]) + table("po", PO_COLS, rows, { k: "late", d: -1 }, S.poItem ? function () { return true; } : null));
     }
+    // An On PO figure was clicked on another tab: show that item's lines, highlighted.
+    function openPO(item) {
+        S.poItem = String(item); S.poKeep = true; S.pages = {};
+        wsSelectTab("p_po");
+    }
+    function clearPO() { S.poItem = null; S.pages = {}; render(); }
+    function leaveFocus() { if (S.poKeep) S.poKeep = false; else S.poItem = null; }
 
     // ---------- 2. Buy List ----------
     function buyRows(windowDays) {
@@ -342,7 +364,7 @@ const PROC = (function () {
                 else if (cover.exp && l[5] && cover.exp > l[5]) { status = "LATE FOR CUSTOMER"; rank = 3; }
                 else { status = "ON ORDER"; rank = 4; }
                 const vendor = cover ? cover.vendor : itemVendor(item);
-                if (!inLoc(loc) || !(vendorOK(vendor) || itemVendorOK(item))) continue;
+                if (!lineOK(item, loc) || !(vendorOK(vendor) || itemVendorOK(item))) continue;
                 const cust = (D.soHead && D.soHead[l[0]]) || l[1];
                 const d = desc(item);
                 if (special(item) || !match(item, d, l[0] + " " + cust)) continue;
@@ -398,13 +420,13 @@ const PROC = (function () {
         const arr = {}, due = {}, nextPo = {};
         const wk = function (d) { return d ? Math.max(0, Math.floor(dDiff(d, TODAY) / 7)) : 0; };
         if (D.po) for (const r of D.po) {
-            if (!inLoc(r[3])) continue;
+            if (!lineOK(r[2], r[3])) continue;
             const w = wk(r[8]);
             if (w < W) { (arr[r[2]] = arr[r[2]] || {})[w] = ((arr[r[2]] || {})[w] || 0) + r[5]; }
             if (!nextPo[r[2]] || (r[8] || "") < nextPo[r[2]]) nextPo[r[2]] = r[8] || TODAY;
         }
         if (D.so) for (const r of D.so) {
-            if (!inLoc(r[3])) continue;
+            if (!lineOK(r[2], r[3])) continue;
             const w = wk(r[5]);
             if (w < W) (due[r[2]] = due[r[2]] || {})[w] = ((due[r[2]] || {})[w] || 0) + r[4];
         }
@@ -432,7 +454,7 @@ const PROC = (function () {
             else if (!np && !(r.purchQty > 0)) { status = "NO PO"; rank = 0; }
             else {
                 let later = false;
-                if (D.po) for (const p of D.po) if (p[2] === r.itemNo && inLoc(p[3]) && (p[8] || "") > outDate) { later = true; break; }
+                if (D.po) for (const p of D.po) if (p[2] === r.itemNo && lineOK(p[2], p[3]) && (p[8] || "") > outDate) { later = true; break; }
                 status = later ? "PO LANDS LATE" : "ORDER MORE"; rank = later ? 1 : 2;
             }
             if (!S.runwayAll && out < 0) continue;
@@ -498,7 +520,7 @@ const PROC = (function () {
         const rows = [];
         const months = Math.max(1, totalMonthsGlobal || 1);
         for (const item in locData.inv) {
-            if (special(item) || !itemVendorOK(item)) continue;
+            if (special(item) || !itemVendorOK(item) || !itemOK(item)) continue;
             const d = desc(item);
             if (!match(item, d)) continue;
             const it = itemIdx[item];
@@ -524,7 +546,7 @@ const PROC = (function () {
                     if (s.q <= 0) break;
                     if (p.l === s.l || p.q <= 0) continue;
                     const t = Math.min(s.q, p.q);
-                    if (inLoc(s.l) || inLoc(p.l)) rows.push({ item: item, desc: d, from: p.l, fromInv: p.inv, fromKeep: p.keep, spare: p.q, to: s.l, toInv: s.inv, toMin: s.min,
+                    if (lineOK(item, s.l) || lineOK(item, p.l)) rows.push({ item: item, desc: d, from: p.l, fromInv: p.inv, fromKeep: p.keep, spare: p.q, to: s.l, toInv: s.inv, toMin: s.min,
                         short: s.q, move: t, tin: s.tin, why: s.why, val: t * cost(item) });
                     s.q -= t; p.q -= t;
                 }
@@ -581,7 +603,7 @@ const PROC = (function () {
             const vendor = itemVendor(item);
             const ld = leadDays(vendor, item).d;
             for (const l of L) {
-                if (!inLoc(l)) continue;
+                if (!lineOK(item, l)) continue;
                 const mm = (sku[item] && sku[item][l]) || null;
                 if (mm && mm.pol) continue;   // back-to-back items carry no stock levels
                 const avg = it ? Math.max(0, (it.location_usage && it.location_usage[l]) || 0) / months : 0;
@@ -666,7 +688,7 @@ const PROC = (function () {
         const get = function (v) { return V[v] || (V[v] = { vendor: v, vl: vlabel(v), pos: {}, lines: 0, val: 0, od: 0, worst: 0, rcN: 0, onT: 0, onN: 0, fy: 0, tot: 0, items: 0, below: 0 }); };
         const fy = fyStart();
         for (const r of (D.po || [])) {
-            if (!inLoc(r[3])) continue;
+            if (!lineOK(r[2], r[3])) continue;
             const v = get(r[1]);
             v.pos[r[0]] = 1; v.lines++; v.val += r[10] || r[5] * r[7];
             const late = r[8] ? dDiff(TODAY, r[8]) : 0;
@@ -784,7 +806,7 @@ const PROC = (function () {
         const rows = vendorRows();
         let val = 0, od = 0, fy = 0, open = 0, wk = 0;
         for (const r of rows) { val += r.val; od += r.od; fy += r.fy; if (r.posN) open++; }
-        for (const r of (D.po || [])) if (inLoc(r[3]) && vendorOK(r[1]) && r[8]) { const l = dDiff(TODAY, r[8]); if (l <= 0 && l >= -7) wk++; }
+        for (const r of (D.po || [])) if (lineOK(r[2], r[3]) && vendorOK(r[1]) && r[8]) { const l = dDiff(TODAY, r[8]); if (l <= 0 && l >= -7) wk++; }
         return shell("Vendors", rows.length.toLocaleString() + " vendors", "",
             tiles([
                 { l: "On order", v: money(val), h: "Cost of everything still to arrive, before GST." },
@@ -805,7 +827,7 @@ const PROC = (function () {
         const L = locs();
         const rows = [];
         for (const item in orderData) {
-            if (special(item) || !itemVendorOK(item)) continue;
+            if (special(item) || !itemVendorOK(item) || !itemOK(item)) continue;
             const od = getScopedOrderData(item);
             const inv = od.availInv || 0;
             if (!(inv > 0)) continue;
@@ -815,7 +837,8 @@ const PROC = (function () {
             let last = "", monthly = 0;
             if (it) {
                 let mm = it.months_data || {};
-                if (L.length && it.location_months) { mm = {}; for (const l of L) { const x = it.location_months[l]; if (x) for (const ym in x) mm[ym] = (mm[ym] || 0) + x[ym]; } }
+                const Li = replOn() ? replNarrow(item, L) : L;
+                if (Li.length && it.location_months) { mm = {}; for (const l of Li) { const x = it.location_months[l]; if (x) for (const ym in x) mm[ym] = (mm[ym] || 0) + x[ym]; } }
                 for (const ym in mm) if (mm[ym] > 0 && ym > last) last = ym;
                 monthly = getDisplayValues(it, "standard").monthly_avg || 0;
             }
@@ -876,7 +899,7 @@ const PROC = (function () {
     let _acc = null;
     function accuracy() {
         const L = locs();
-        const sig = L.join(",") + "|" + allData.length + "|" + globalSortedMonths.join(",") + "|" + totalMonthsGlobal;
+        const sig = L.join(",") + "|" + (replOn() ? replSel.join(",") : "") + "|" + allData.length + "|" + globalSortedMonths.join(",") + "|" + totalMonthsGlobal;
         if (_acc && _acc.sig === sig) return _acc;
         const months = globalSortedMonths.slice();
         const cur = new Date().getUTCFullYear() + "-" + String(new Date().getUTCMonth() + 1).padStart(2, "0");
@@ -889,8 +912,10 @@ const PROC = (function () {
         const keepMonths = globalSortedMonths, keepTotal = totalMonthsGlobal;
         try {
             for (const it of allData) {
+                if (!itemOK(it.item_no)) continue;
                 let mm = it.months_data || {};
-                if (L.length && it.location_months) { mm = {}; for (const l of L) { const x = it.location_months[l]; if (x) for (const ym in x) mm[ym] = (mm[ym] || 0) + x[ym]; } }
+                const Li = replOn() ? replNarrow(it.item_no, L) : L;
+                if (Li.length && it.location_months) { mm = {}; for (const l of Li) { const x = it.location_months[l]; if (x) for (const ym in x) mm[ym] = (mm[ym] || 0) + x[ym]; } }
                 const err = {}; let act = 0;
                 for (const m of methods) err[m] = 0;
                 for (const i of tests) {
@@ -1093,5 +1118,6 @@ const PROC = (function () {
     return { TABS: TABS, tabs: tabs, enabled: enabled, isTab: isTab, render: render, exportCSV: exportCSV, setData: setData,
         afterSnapshot: afterSnapshot, liveLoad: liveLoad, loadDemo: loadDemo,
         sortBy: sortBy, more: more, set: set, setLead: setLead, openVendor: openVendor, closeVendor: closeVendor,
+        openPO: openPO, clearPO: clearPO, leaveFocus: leaveFocus,
         _state: S, _data: function () { return D; } };
 })();

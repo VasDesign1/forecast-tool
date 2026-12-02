@@ -537,6 +537,7 @@ async function bcFetchLocationData() {
         const fMult = bcPickField(fields, ["Order_Multiple", "orderMultiple"]);
         const fPol = bcPickField(fields, ["Reordering_Policy", "reorderingPolicy"]);
         const fMaxInv = bcPickField(fields, ["Maximum_Inventory", "maximumInventory"]);
+        const fRepl = bcPickField(fields, ["Replenishment_System", "replenishmentSystem"]);
         console.log("SKU entity:", entity, "| item:", fItem, "loc:", fLoc,
             "minOrd:", fMinOrd, "maxOrd:", fMaxOrd, "reorderPt:", fReord, "maxInv:", fMaxInv, "orderMult:", fMult);
         if (!fItem || !fLoc) throw new Error("page " + entity + " lacks item/location fields");
@@ -565,16 +566,20 @@ async function bcFetchLocationData() {
             const mult = fMultEff ? (parseFloat(r[fMultEff]) || 0) : 0;
             // pol 1 = Reordering Policy "Order": back-to-back item, never stocked
             const pol = fPol && String(r[fPol] || "").trim().toLowerCase() === "order" ? 1 : 0;
-            if (mn === 0 && mx === 0 && mult === 0 && pol === 0) continue;
+            // rep = Replenishment System (Purchase / Assembly / ...), feeds the Replenishment filter
+            const rep = fRepl ? String(r[fRepl] == null ? "" : r[fRepl]).replace(/_x002E_/gi, ".").replace(/_/g, " ").replace(/\s+/g, " ").trim() : "";
+            if (mn === 0 && mx === 0 && mult === 0 && pol === 0 && !rep) continue;
             if (!sku[item]) sku[item] = {};
             sku[item][loc] = { min: mn, max: mx, mult: mult, pol: pol };
+            if (rep) sku[item][loc].rep = rep;
             kept++;
         }
         result.sku = sku;
         result.diagnostics.sku = rows.length + " SKUs via " + entity + ", " + kept + " with levels, using "
             + (useOrd ? (fMinOrd + "/" + fMaxOrd) : (fReord + "/" + fMaxInv))
             + (fMultEff ? ", multiple from " + fMultEff : ", no multiple field")
-            + (fPol ? ", policy from " + fPol : ", no policy field");
+            + (fPol ? ", policy from " + fPol : ", no policy field")
+            + (fRepl ? ", replenishment from " + fRepl : ", no replenishment field");
     } catch (e) {
         result.diagnostics.sku = "unavailable — " + e.message;
         console.warn("Stockkeeping-unit fetch failed:", e.message);

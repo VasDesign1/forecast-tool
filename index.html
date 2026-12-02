@@ -6,8 +6,8 @@
     <title>Item Demand Forecast Tool (Wiise Connected)</title>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
     <script src="https://alcdn.msauth.net/browser/2.38.0/js/msal-browser.min.js"></script>
-    <script src="bc-fetchers.js?v=9"></script>
-    <script src="procure.js?v=4"></script>
+    <script src="bc-fetchers.js?v=10"></script>
+    <script src="procure.js?v=5"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;500;600;700&family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600;700;900&family=JetBrains+Mono:wght@400;500;700&family=Space+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
@@ -1783,7 +1783,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
                     const bi = Math.floor(rnd() * 300); inv[no][l] = bi; totInv += bi;
                     const bs = Math.floor(rnd() * 80); if (bs) { so[no][l] = bs; totSo += bs; }
                     const bp = Math.floor(rnd() * 120); if (bp) { po[no][l] = bp; totPo += bp; }
-                    if (sku[no] && rnd() < 0.8) sku[no][l] = { min: Math.floor(rnd() * 50) + 5, max: Math.floor(rnd() * 200) + 60 };
+                    if (sku[no] && rnd() < 0.8) sku[no][l] = { min: Math.floor(rnd() * 50) + 5, max: Math.floor(rnd() * 200) + 60, rep: (i % 3 === 0 ? 'Assembly' : 'Purchase') };
                 }
                 items.push({ 'No.': no, 'Inventory': totInv, 'Qty on Sales Order': totSo, 'Qty on Purch. Order': totPo, 'Description': desc });
             }
@@ -2759,8 +2759,10 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
                     return;
                 }
 
-                document.getElementById('dateFrom').value = dataMinDate.toISOString().slice(0, 10);
-                document.getElementById('dateTo').value = dataMaxDate.toISOString().slice(0, 10);
+                // Opens on the last 12 months; an earlier From date can be typed in afterwards.
+                const startRange = defaultDateRange();
+                document.getElementById('dateFrom').value = startRange.from;
+                document.getElementById('dateTo').value = startRange.to;
 
                 document.getElementById('statsBar').style.display = 'flex';
                 document.getElementById('controlsBar').style.display = 'flex';
@@ -2770,11 +2772,23 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
                 document.getElementById('tableScroll').style.display = 'block';
                 document.getElementById('paginationBar').style.display = 'flex';
 
-                buildForecastFromRows(rawParsedRows);
+                buildForecastFromRows(startRange.rows);
             } catch (err) {
                 alert('Error processing file: ' + err.message);
                 console.error(err);
             }
+        }
+
+        // The range the tool opens on: the latest date in the data back to the same
+        // day one year earlier (never before the first date the data holds).
+        function defaultDateRange() {
+            const to = dataMaxDate;
+            let from = new Date(to.getTime());
+            from.setUTCFullYear(from.getUTCFullYear() - 1);
+            from = new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), from.getUTCDate()));
+            if (from < dataMinDate) from = dataMinDate;
+            return { from: from.toISOString().slice(0, 10), to: to.toISOString().slice(0, 10),
+                     rows: from <= dataMinDate ? rawParsedRows : rawParsedRows.filter(r => r.date >= from) };
         }
 
         // ---- Build forecast from a set of parsed rows ----
@@ -2890,6 +2904,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
                 locHtml += '<button class="loc-btn" data-loc="' + escAttr(loc) + '" onclick="toggleLocation(this)">' + esc(locShort(loc)) + '</button>';
             });
             locContainer.innerHTML = locHtml;
+            replSyncLocs();   // Replenishment filter in use: its branches stay selected
 
             currentPage = 1;
             applyFilters();
@@ -2917,9 +2932,10 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
 
         function resetDateRange() {
             if (rawParsedRows.length === 0) return;
-            document.getElementById('dateFrom').value = dataMinDate.toISOString().slice(0, 10);
-            document.getElementById('dateTo').value = dataMaxDate.toISOString().slice(0, 10);
-            buildForecastFromRows(rawParsedRows);
+            const startRange = defaultDateRange();   // back to the opening range: the last 12 months
+            document.getElementById('dateFrom').value = startRange.from;
+            document.getElementById('dateTo').value = startRange.to;
+            buildForecastFromRows(startRange.rows);
         }
 
         // ---- Process Order (Item List) File ----
@@ -3149,6 +3165,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
 
         // ---- Location Toggle ----
         function toggleLocation(btn) {
+            if (replActive()) return;   // the Replenishment filter picks the branches while it is in use
             const loc = btn.dataset.loc;
             if (loc === 'all') {
                 // Click All = deselect everything, show all
@@ -3385,13 +3402,14 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
             filteredData = allData.filter(item => {
                 if (!includeSpecialItems && isSpecialItem(item.item_no)) return false;
                 if (hiddenByReorderPolicy(item.item_no)) return false;
+                if (!replMatch(item.item_no)) return false;
                 if (exact) {
                     if (item.item_no.toLowerCase() !== search) return false;
                 } else if (search) {
                     if (!item.item_no.toLowerCase().includes(search) &&
                         !item.description.toLowerCase().includes(search)) return false;
                 }
-                if (locs.length > 0) {
+                if (locs.length > 0 && !replActive()) {
                     const hasUsage = locs.some(loc => (item.location_usage[loc] || 0) > 0);
                     // Also keep items STOCKED at the branch even with no sales
                     // there (e.g. a unit sitting at Loc 30 that only ever sold
@@ -3620,7 +3638,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
         }
 
         function getDisplayValues(item, methodOverride, locsOverride) {
-            const locs = locsOverride !== undefined ? locsOverride : selectedLocations;
+            const locs = replNarrow(item.item_no, locsOverride !== undefined ? locsOverride : selectedLocations);
             const method = methodOverride || selectedForecastMethod;
 
             if (method === 'standard' || !method) {
@@ -3686,7 +3704,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
         let locData = { inv: null, so: null, po: null, sku: null, diagnostics: null };
 
         function getScopedOrderData(itemNo, locsOverride) {
-            const locs = locsOverride !== undefined ? locsOverride : selectedLocations;
+            const locs = replNarrow(itemNo, locsOverride !== undefined ? locsOverride : selectedLocations);
             const od = orderData[itemNo] || { salesQty: 0, purchQty: 0, availInv: 0 };
             if (!locs || locs.length === 0) {
                 return { availInv: od.availInv, salesQty: od.salesQty, purchQty: od.purchQty,
@@ -3717,7 +3735,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
         function getSkuMinMax(itemNo, locsOverride) {
             const map = locData.sku;
             if (!map || !map[itemNo]) return null;
-            const locs = locsOverride !== undefined ? locsOverride : selectedLocations;
+            const locs = replNarrow(itemNo, locsOverride !== undefined ? locsOverride : selectedLocations);
             const byLoc = map[itemNo];
             const keys = (!locs || locs.length === 0) ? Object.keys(byLoc) : locs.filter(l => byLoc[l]);
             if (keys.length === 0) return null;
@@ -3737,6 +3755,170 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
             const mult = mm.mult > 1 ? mm.mult : 0;
             const buy = (need > 0 && mult) ? Math.ceil(need / mult) * mult : need;
             return { need, buy, mult };
+        }
+
+        // ---- Replenishment filter (Tab view) ----
+        // Replenishment System comes from the stockkeeping units, one per item × branch.
+        // Ticked pairs ("Assembly|10") keep only the items set that way at that branch,
+        // and every figure is then for the matching branches of each item. The Location
+        // filter is switched off while anything is ticked.
+        let replSel = [];            // ticked "TYPE|branch" pairs
+        let replSet = {};
+        let replPrevLocs = null;     // Location choice handed back when the filter clears
+        let replOptCache = { src: undefined, list: [] };
+        function replActive() { return replSel.length > 0; }
+        function replOptions() {
+            const map = locData.sku;
+            if (replOptCache.src === map) return replOptCache.list;
+            const cnt = {};
+            if (map) for (const it in map) for (const l in map[it]) {
+                const t = map[it][l].rep;
+                if (t) cnt[t + '|' + l] = (cnt[t + '|' + l] || 0) + 1;
+            }
+            const rank = (t) => t === 'Purchase' ? 0 : t === 'Assembly' ? 1 : 2;
+            const list = Object.keys(cnt).map(k => {
+                const i = k.indexOf('|');
+                return { key: k, type: k.slice(0, i), loc: k.slice(i + 1), n: cnt[k] };
+            }).sort((a, b) => (rank(a.type) - rank(b.type)) || a.type.localeCompare(b.type)
+                || (Number(a.loc) - Number(b.loc)) || a.loc.localeCompare(b.loc));
+            replOptCache = { src: map, list: list };
+            return list;
+        }
+        function replHas(itemNo, loc) {
+            const b = locData.sku && locData.sku[itemNo];
+            const s = b && b[loc];
+            return !!(s && s.rep && replSet[s.rep + '|' + loc]);
+        }
+        function replMatch(itemNo) {
+            if (replSel.length === 0) return true;
+            const b = locData.sku && locData.sku[itemNo];
+            if (!b) return false;
+            for (const l in b) if (b[l].rep && replSet[b[l].rep + '|' + l]) return true;
+            return false;
+        }
+        // The branches of this item that match a ticked pair (unchanged when the filter is off)
+        function replNarrow(itemNo, locs) {
+            if (replSel.length === 0 || !locs || locs.length === 0) return locs;
+            const n = locs.filter(l => replHas(itemNo, l));
+            return n.length ? n : locs;
+        }
+        function replSyncLocs() {
+            if (replSel.length) {
+                const ok = {};
+                for (const o of replOptions()) ok[o.key] = 1;
+                replSel = replSel.filter(k => ok[k]);
+            }
+            replSet = {};
+            for (const k of replSel) replSet[k] = 1;
+            if (replSel.length) {
+                if (replPrevLocs === null) replPrevLocs = selectedLocations.slice();
+                const u = [];
+                for (const k of replSel) { const l = k.slice(k.indexOf('|') + 1); if (u.indexOf(l) === -1) u.push(l); }
+                selectedLocations = u;
+            } else if (replPrevLocs !== null) {
+                selectedLocations = replPrevLocs.filter(l => allLocationsList.indexOf(l) !== -1);
+                replPrevLocs = null;
+            }
+            syncLocButtons();
+            const wrap = document.getElementById('locationToggles');
+            if (wrap && wrap.style) {
+                wrap.style.opacity = replSel.length ? '0.4' : '';
+                wrap.style.pointerEvents = replSel.length ? 'none' : '';
+                wrap.title = replSel.length ? 'Switched off while the Replenishment filter is in use' : '';
+            }
+        }
+        function replApply() {
+            replSyncLocs();
+            currentPage = 1;
+            applyFilters();
+            wsRenderExtras();
+            replRenderMenu();
+        }
+        function replToggle(key) {
+            const i = replSel.indexOf(key);
+            if (i === -1) replSel.push(key); else replSel.splice(i, 1);
+            replApply();
+        }
+        function replClear() {
+            if (replSel.length === 0) return;
+            replSel = [];
+            replApply();
+        }
+        function replLabel(o) { return o.type + ' – ' + locShort(o.loc); }
+        function replButtonHtml() {
+            const opts = replOptions();
+            const has = opts.length > 0;
+            const n = replSel.length;
+            const one = n === 1 ? opts.find(o => o.key === replSel[0]) : null;
+            const label = 'Replenishment' + (one ? ': ' + esc(replLabel(one)) : n ? ' (' + n + ')' : '') + ' &#x25BE;';
+            const tip = '<strong>Replenishment</strong>' + (has
+                ? 'Tick one or more Replenishment System and branch pairs from the Wiise stockkeeping units. Only items set that way at that branch are shown, with figures for those branches.<em>The Location filter is switched off while anything is ticked. Nothing ticked: everything shows.</em>'
+                : 'Not in this data yet. It arrives with the next snapshot, or straight away with Login &amp; Load All Data.');
+            const b = plannerChip(n > 0, 'replMenuToggle(event)', label)
+                .replace('<button ', '<button id="replBtn" data-tip="' + escAttr(tip) + '" ');
+            return '<span' + (has ? '' : ' title="Replenishment System is not in this data yet" style="opacity:0.45;pointer-events:none;"') + '>' + b + '</span>';
+        }
+        function replMenuClose() {
+            const m = document.getElementById('replMenu');
+            if (m) m.hidden = true;
+        }
+        function replMenuToggle(ev) {
+            if (ev && ev.stopPropagation) ev.stopPropagation();
+            let m = document.getElementById('replMenu');
+            if (m && !m.hidden) { m.hidden = true; return; }
+            const b = document.getElementById('replBtn');
+            if (!b) return;
+            if (!m) {
+                m = document.createElement('div');
+                m.id = 'replMenu';
+                m.addEventListener('click', function (e) { e.stopPropagation(); });
+                document.body.appendChild(m);
+                document.addEventListener('click', replMenuClose);
+                window.addEventListener('resize', replMenuClose);
+            }
+            const r = b.getBoundingClientRect();
+            const left = Math.max(8, Math.min(r.left + window.scrollX, window.scrollX + document.documentElement.clientWidth - 270));
+            // Written as one attribute so the themes' colour remaps still match it
+            m.setAttribute('style', 'position:absolute;z-index:9000;left:' + Math.round(left) + 'px;top:' + Math.round(r.bottom + window.scrollY + 4) + 'px;'
+                + 'background:white;color:#333;border:1px solid #ccc;border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,0.2);'
+                + 'padding:8px 0;min-width:250px;max-height:60vh;overflow-y:auto;font-size:12.5px;');
+            replRenderMenu();
+            m.hidden = false;
+        }
+        function replRenderMenu() {
+            const m = document.getElementById('replMenu');
+            if (!m) return;
+            let h = '<div style="padding:2px 14px 6px;font-weight:700;color:#1a237e;">Replenishment system · branch</div>';
+            let last = null;
+            for (const o of replOptions()) {
+                if (last !== null && o.type !== last) h += '<div style="border-top:1px solid #eee;margin:4px 0;"></div>';
+                last = o.type;
+                h += '<label style="display:flex;align-items:center;gap:8px;padding:5px 14px;cursor:pointer;white-space:nowrap;">'
+                    + '<input type="checkbox"' + (replSet[o.key] ? ' checked' : '') + ' onchange="replToggle(\'' + escAttr(escJS(o.key)) + '\')">'
+                    + '<span>' + esc(replLabel(o)) + '</span>'
+                    + '<span style="margin-left:auto;padding-left:14px;color:#888;font-size:11px;">' + o.n.toLocaleString() + ' items</span></label>';
+            }
+            h += '<div style="border-top:1px solid #eee;margin:4px 0;"></div>'
+                + '<div style="padding:4px 14px 2px;display:flex;justify-content:space-between;align-items:center;gap:14px;">'
+                + '<a href="#" onclick="replClear();return false;" style="color:#1a237e;font-weight:600;">Clear</a>'
+                + '<span style="color:#888;font-size:11px;">Location filter is off while ticked</span></div>';
+            m.innerHTML = h;
+        }
+
+        // ---- On PO figure → Purchase Orders tab (Tab view only) ----
+        function poLink(itemNo, text, qty) {
+            if (!wsMode || !(qty > 0) || typeof PROC === 'undefined' || !PROC.enabled()) return text;
+            return '<a href="#" onclick="wsOpenPO(\'' + escAttr(escJS(itemNo)) + '\',event);return false;"'
+                + ' title="Open the purchase orders for this item"'
+                + ' style="color:inherit;text-decoration:underline;text-decoration-style:dotted;cursor:pointer;">' + text + '</a>';
+        }
+        function wsOpenPO(itemNo, ev) {
+            if (ev && ev.stopPropagation) ev.stopPropagation();
+            if (!wsMode || typeof PROC === 'undefined' || !PROC.enabled()) return;
+            const dm = document.getElementById('detailModal');
+            if (dm && dm.classList && dm.classList.contains('active')) closeDetail();
+            PROC.openPO(itemNo);
+            window.scrollTo(0, 0);
         }
 
         function getSortValue(item, col) {
@@ -4030,7 +4212,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
                             case 'sku_min': return '<td style="color:#6a1b9a;">' + (mm ? fmt(mm.min) : '-') + '</td>';
                             case 'sku_max': return '<td style="color:#6a1b9a;">' + (mm ? fmt(mm.max) : '-') + '</td>';
                             case 'qty_sales_order': return '<td style="color:#1565c0;font-weight:600;">' + fmt(od.salesQty) + '</td>';
-                            case 'qty_purch_order': return '<td style="color:#2e7d32;font-weight:600;">' + fmt(od.purchQty) + '</td>';
+                            case 'qty_purch_order': return '<td style="color:#2e7d32;font-weight:600;">' + poLink(item.item_no, fmt(od.purchQty), od.purchQty) + '</td>';
                             case 'net_3m': return '<td class="forecast-val fc-3m">' + fmt(r.net3) + '</td>';
                             case 'net_6m': return '<td class="forecast-val fc-6m">' + fmt(r.net6) + '</td>';
                             case 'net_12m': return '<td class="forecast-val fc-12m">' + fmt(r.net12) + '</td>';
@@ -5406,7 +5588,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
                 html += '<div style="display:flex;gap:15px;flex-wrap:wrap;">';
                 html += '<div style="background:#e8eaf6;padding:12px 20px;border-radius:8px;text-align:center;"><div style="font-size:20px;font-weight:700;color:' + invColor + ';">' + fmt(od.availInv) + '</div><div style="font-size:11px;color:#666;">Inventory</div></div>';
                 html += '<div style="background:#e3f2fd;padding:12px 20px;border-radius:8px;text-align:center;"><div style="font-size:20px;font-weight:700;color:#1565c0;">' + fmt(od.salesQty) + '</div><div style="font-size:11px;color:#666;">Qty on Sales Order</div></div>';
-                html += '<div style="background:#e8f5e9;padding:12px 20px;border-radius:8px;text-align:center;"><div style="font-size:20px;font-weight:700;color:#2e7d32;">' + fmt(od.purchQty) + '</div><div style="font-size:11px;color:#666;">Qty on Purch. Order</div></div>';
+                html += '<div style="background:#e8f5e9;padding:12px 20px;border-radius:8px;text-align:center;"><div style="font-size:20px;font-weight:700;color:#2e7d32;">' + poLink(itemNo, fmt(od.purchQty), od.purchQty) + '</div><div style="font-size:11px;color:#666;">Qty on Purch. Order</div></div>';
                 html += '</div></div>';
                 html += '<div>';
                 html += '<h3 style="font-size:14px;color:#7b1fa2;margin-bottom:8px;">Net to Purchase' + pctLabel + ' (Forecast + SO - Inventory - PO)</h3>';
@@ -5742,6 +5924,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
             const pLocs = plannerLocs();
             for (const d of allData) {
                 if (!includeSpecialItems && isSpecialItem(d.item_no)) continue;
+                if (!replMatch(d.item_no)) continue;
                 // Tab view: the tool-wide Vendor filter applies to the planner too
                 if (wsMode && selectedVendor && !(vendorMapping[d.item_no] || []).includes(selectedVendor)) continue;
                 const dv = getDisplayValues(d, plannerState.method, pLocs);
@@ -6055,7 +6238,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
                     }
                     case 'skuMin': return '<td style="' + tdR + 'color:#6a1b9a;">' + (r.skuMin == null ? '-' : Math.round(r.skuMin).toLocaleString()) + '</td>';
                     case 'skuMax': return '<td style="' + tdR + 'color:#6a1b9a;">' + (r.skuMax == null ? '-' : Math.round(r.skuMax).toLocaleString()) + '</td>';
-                    case 'purchQty': return '<td style="' + tdR + '">' + Math.round(r.purchQty).toLocaleString() + '</td>';
+                    case 'purchQty': return '<td style="' + tdR + '">' + poLink(r.itemNo, Math.round(r.purchQty).toLocaleString(), r.purchQty) + '</td>';
                     case 'salesQty': return '<td style="' + tdR + '">' + Math.round(r.salesQty).toLocaleString() + '</td>';
                     case 'net': return '<td style="' + tdR + 'font-weight:600;">' + Math.round(r.net).toLocaleString() + '</td>';
                     case 'per': return '<td style="' + tdR + 'font-weight:700;color:#e65100;">' + r[plannerPerKey()].toLocaleString() + '</td>';
@@ -6796,6 +6979,9 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
             if (wsMode) {
                 wsAdoptPlanner();
             } else {
+                // The Replenishment filter lives on the Tab view bar: leaving Tab view clears it
+                replMenuClose();
+                if (replSel.length) { replSel = []; replSyncLocs(); if (allData.length > 0) applyFilters(); }
                 wsReturnPredicted();
                 wsReturnPlanner();
             }
@@ -6858,6 +7044,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
                     return;
                 }
             }
+            if (typeof PROC !== 'undefined') PROC.leaveFocus();   // a one-item Purchase Orders view ends with the tab
             wsTab = t;
             wsPlannerVendor = null;
             viewPages = {};
@@ -7039,6 +7226,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
                 + wrap(onResults || onPlanner || wsTab === 'lanes', plannerChip(hideReorderPolicyItems, "wsChipToggle('reorderpol')", 'Reorder policy'))
                 + wrap(onResults || plannerTableShown, plannerChip(gaugeOn, "wsChipToggle('gauge')", 'Stock gauge'))
                 + wrap(onResults || plannerTableShown, plannerChip(statusOn, "wsChipToggle('status')", 'Status'))
+                + replButtonHtml()
                 ;
         }
         function wsExportCSV() {
