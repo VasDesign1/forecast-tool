@@ -310,7 +310,7 @@ const PROC = (function () {
         { k: "desc", t: "Description", f: function (r) { return descCell(r.desc); } },
         { k: "orderIn", t: "Order By", n: 1, h: "The latest day to place the order so stock arrives before it drops to the Min level (or to zero when no Min is set). Stock position less the lead time.",
             f: function (r) {
-                if (PO.on && PO.done[r.item]) return '<span style="white-space:nowrap;">' + badge("ON " + PO.done[r.item].no, "#2e7d32") + wiiseLink(PO.done[r.item].no) + "</span>";
+                if (poBuyOn() && PO.done[r.item]) return '<span style="white-space:nowrap;">' + badge("ON " + PO.done[r.item].no, "#2e7d32") + wiiseLink(PO.done[r.item].no) + "</span>";
                 if (r.extra) return badge("ADDED", "#455a64");
                 return r.orderIn <= 0 ? badge("ORDER NOW", "#c62828") : badge(dmy(addDays(TODAY, r.orderIn)), r.orderIn <= 7 ? "#e65100" : "#1565c0");
             },
@@ -340,7 +340,7 @@ const PROC = (function () {
                 { l: "Order now", v: now.toLocaleString(), c: now ? "#c62828" : "#2e7d32", h: "Items already at or past their order-by date." },
                 { l: "Vendors", v: Object.keys(vs).length.toLocaleString(), h: "Vendors these items come from." },
                 { l: "Est. value", v: money(val), h: "Suggested quantities at unit cost. Items without a cost count as zero." },
-            ]) + (PO.on ? poBody(rows)
+            ]) + (poBuyOn() ? poBody(rows)
                 : note("An item is listed when its stock position (on hand − sales orders + purchase orders) will reach the Min before a new order could arrive. Lead time: typed in on the Vendors tab, else measured from past receipts, else " + DEFAULT_LEAD + " days. Export to Excel gives a PO-ready list by vendor. <strong>Prepare PO</strong> (top right) turns this list into a purchase order.")
                     + table("buy", BUY_COLS, rows, { k: "orderIn", d: 1 })));
     }
@@ -373,13 +373,29 @@ const PROC = (function () {
         } catch (e) { console.warn("Wiise user list not readable:", e.message || e); }
         return (_poWho = { id: short, src: "email" });
     }
-    const PO = { on: false, sel: {}, qty: {}, extra: [], adding: false, addErr: "", dlg: null, busy: false, done: poLoadDone(), _rows: [] };
+    // src: which list is the order form right now — "buy" (Buy List) or "container" (Container Planner).
+    const PO = { on: false, src: "buy", sel: {}, qty: {}, extra: [], adding: false, addErr: "", dlg: null, busy: false, done: poLoadDone(), _rows: [], _cont: [] };
+    function poCur() { return wsTab === "container" ? "container" : "buy"; }
+    function poBuyOn() { return PO.on && PO.src === "buy"; }
+    function poContOn() { return PO.on && PO.src === "container"; }
+    // The lines of the list that is the order form (Container Planner lines are read live,
+    // because their quantities are edited in the planner's own boxes).
+    function poLive() {
+        if (PO.src !== "container") return PO._rows;
+        return PO._cont.map(function (d) {
+            return { item: d.itemNo, desc: d.description, vendor: selectedVendor, buy: d.orderQty, mult: d.boxInfo && d.boxInfo.qtyPer > 1 ? d.boxInfo.qtyPer : 0, unit: cost(d.itemNo) };
+        });
+    }
+    function poRedraw() {
+        if (PO.src === "container" && typeof renderContainerPlanTable === "function") { renderContainerPlanTable(containerNoCubageItems); return; }
+        render();
+    }
     function poLoadDone() {
         try { const j = JSON.parse(localStorage.getItem("forecastProcPoDone") || "null"); if (j && j.d === isoToday() && j.m) return j.m; } catch (e) {}
         return {};
     }
     function poSaveDone() { try { localStorage.setItem("forecastProcPoDone", JSON.stringify({ d: isoToday(), m: PO.done })); } catch (e) {} }
-    function poQtyOf(r) { const q = PO.qty[r.item]; return q == null ? r.buy : q; }
+    function poQtyOf(r) { if (PO.src === "container") return r.buy; const q = PO.qty[r.item]; return q == null ? r.buy : q; }
     function poIsSel(r) { return !!PO.sel[r.item] && !PO.done[r.item]; }
     // A line the user added with "+": same shape as a Buy List line.
     function poExtraRow(e, all) {
@@ -421,6 +437,30 @@ const PROC = (function () {
             } });
         return cols;
     }
+    function poAddHtml(have) {
+        const one = selectedVendor ? vlabel(selectedVendor) : "";
+        const each = PO.src === "container" ? "Qty (each)" : "Qty";
+        if (!selectedVendor) return '<span style="color:#888;">To add an item that is not in this list, first pick one vendor in the Vendor filter.</span>';
+        if (!PO.adding) {
+            return '<button type="button" onclick="PROC.poAddOpen()" style="padding:6px 14px;border-radius:6px;border:1px solid #1a237e;background:white;color:#1a237e;font-weight:700;cursor:pointer;font-size:13px;"'
+                + H("Add item", "Adds another item of " + esc(one) + " that is not in the list. Type the item number and a quantity; you can add as many as you need.") + ">+ Add item</button>"
+                + ' <span style="color:#888;">for ' + esc(one) + "</span>";
+        }
+        return '<span style="font-weight:600;color:#1a237e;">Add item for ' + esc(one) + ':</span> '
+            + '<input id="poAddItem" list="poAddList" placeholder="Item no." autocomplete="off" onkeydown="if(event.key===\'Enter\')PROC.poAdd()" style="width:170px;padding:5px 8px;border:1px solid #9fa8da;border-radius:5px;font-size:12.5px;">'
+            + '<datalist id="poAddList">' + poVendorItems(selectedVendor, have) + "</datalist> "
+            + '<input id="poAddQty" type="number" min="1" step="1" placeholder="' + each + '" onkeydown="if(event.key===\'Enter\')PROC.poAdd()" style="width:90px;padding:5px 8px;border:1px solid #9fa8da;border-radius:5px;font-size:12.5px;text-align:right;"> '
+            + '<button type="button" onclick="PROC.poAdd()" style="padding:5px 14px;border-radius:6px;border:1px solid #1a237e;background:#1a237e;color:white;font-weight:700;cursor:pointer;font-size:12.5px;">Add</button> '
+            + '<button type="button" onclick="PROC.poAddClose()" style="padding:5px 12px;border-radius:6px;border:1px solid #bbb;background:white;color:#555;cursor:pointer;font-size:12.5px;">Done adding</button>'
+            + (PO.addErr ? ' <span style="color:#c62828;font-weight:600;">' + esc(PO.addErr) + "</span>" : "");
+    }
+    function poBarHtml(listName, margin) {
+        return '<div style="margin:' + margin + ';padding:9px 12px;border-radius:6px;background:#e8f5e9;border:1px solid #a5d6a7;color:#1b5e20;font-size:12.5px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;">'
+            + "<span><strong>Preparing a purchase order.</strong> Tick the lines to order (click anywhere on a line) and change the quantities. Then press <strong>Approve PO</strong>, top right.</span>"
+            + '<span id="poSummary" style="font-weight:700;"></span>'
+            + '<button type="button" onclick="PROC.poExit()" style="margin-left:auto;padding:5px 12px;border-radius:6px;border:1px solid #2e7d32;background:white;color:#2e7d32;cursor:pointer;font-size:12px;"'
+            + H("Stop preparing", "Leaves the order form and puts the " + listName + " back to normal. Nothing is sent to Wiise. Lines already put on a purchase order today stay marked.") + ">Stop preparing</button></div>";
+    }
     function poBody(rows) {
         // lines added with "+" join the list (unless the Buy List already shows them)
         const have = {};
@@ -431,33 +471,64 @@ const PROC = (function () {
             for (const e of PO.extra) if (!have[e.item] && itemVendorShown(e)) { rows.push(poExtraRow(e, all)); have[e.item] = 1; }
         }
         PO._rows = rows;
-        const one = selectedVendor ? vlabel(selectedVendor) : "";
-        let add;
-        if (!selectedVendor) {
-            add = '<span style="color:#888;">To add an item that is not in this list, first pick one vendor in the Vendor filter.</span>';
-        } else if (!PO.adding) {
-            add = '<button type="button" onclick="PROC.poAddOpen()" style="padding:6px 14px;border-radius:6px;border:1px solid #1a237e;background:white;color:#1a237e;font-weight:700;cursor:pointer;font-size:13px;"'
-                + H("Add item", "Adds another item of " + esc(one) + " that is not in the list. Type the item number and a quantity; you can add as many as you need.") + ">+ Add item</button>"
-                + ' <span style="color:#888;">for ' + esc(one) + "</span>";
-        } else {
-            add = '<span style="font-weight:600;color:#1a237e;">Add item for ' + esc(one) + ':</span> '
-                + '<input id="poAddItem" list="poAddList" placeholder="Item no." autocomplete="off" onkeydown="if(event.key===\'Enter\')PROC.poAdd()" style="width:170px;padding:5px 8px;border:1px solid #9fa8da;border-radius:5px;font-size:12.5px;">'
-                + '<datalist id="poAddList">' + poVendorItems(selectedVendor, have) + "</datalist> "
-                + '<input id="poAddQty" type="number" min="1" step="1" placeholder="Qty" onkeydown="if(event.key===\'Enter\')PROC.poAdd()" style="width:90px;padding:5px 8px;border:1px solid #9fa8da;border-radius:5px;font-size:12.5px;text-align:right;"> '
-                + '<button type="button" onclick="PROC.poAdd()" style="padding:5px 14px;border-radius:6px;border:1px solid #1a237e;background:#1a237e;color:white;font-weight:700;cursor:pointer;font-size:12.5px;">Add</button> '
-                + '<button type="button" onclick="PROC.poAddClose()" style="padding:5px 12px;border-radius:6px;border:1px solid #bbb;background:white;color:#555;cursor:pointer;font-size:12.5px;">Done adding</button>'
-                + (PO.addErr ? ' <span style="color:#c62828;font-weight:600;">' + esc(PO.addErr) + "</span>" : "");
-        }
-        return '<div style="margin:8px 18px;padding:9px 12px;border-radius:6px;background:#e8f5e9;border:1px solid #a5d6a7;color:#1b5e20;font-size:12.5px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;">'
-            + "<span><strong>Preparing a purchase order.</strong> Tick the lines to order (click anywhere on a line) and change the quantities. Then press <strong>Approve PO</strong>, top right.</span>"
-            + '<span id="poSummary" style="font-weight:700;"></span>'
-            + '<button type="button" onclick="PROC.poExit()" style="margin-left:auto;padding:5px 12px;border-radius:6px;border:1px solid #2e7d32;background:white;color:#2e7d32;cursor:pointer;font-size:12px;"'
-            + H("Stop preparing", "Leaves the order form and puts the Buy List back to normal. Nothing is sent to Wiise. Lines already put on a purchase order today stay marked.") + ">Stop preparing</button></div>"
+        return poBarHtml("Buy List", "8px 18px")
             + table("buy", poCols(), rows, { k: "orderIn", d: 1 }, null, function (r) {
                 return ' data-po-row="' + escAttr(r.item) + '" style="' + poRowStyle(r) + '"' + (PO.done[r.item] ? "" : ' onclick="PROC.poRowClick(event,this.dataset.poRow)"');
             })
-            + '<div style="padding:10px 18px 14px;font-size:12.5px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' + add + "</div>";
+            + '<div style="padding:10px 18px 14px;font-size:12.5px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' + poAddHtml(have) + "</div>";
     }
+    // ----- Container Planner as the order form: index.html draws the table and asks for these pieces -----
+    const TDC = "padding:5px 10px;border-bottom:1px solid #eee;";
+    function poContRow(item, q) {
+        return { itemNo: item, description: desc(item), forecastQty: 0, orderQty: q,
+            cubagePerEach: (typeof getItemCubagePerEach === "function" && getItemCubagePerEach(item)) || 0,
+            boxInfo: (typeof getItemBoxInfo === "function" && getItemBoxInfo(item)) || null, extra: true };
+    }
+    function poDropContExtras() {
+        if (typeof containerPlanData === "undefined") return;
+        for (let i = containerPlanData.length - 1; i >= 0; i--) if (containerPlanData[i].extra) containerPlanData.splice(i, 1);
+    }
+    const poC = {
+        on: poContOn,
+        shown: function (list) { PO._cont = list || []; },
+        bar: function () { return poBarHtml("Container Planner", "0 0 10px"); },
+        head: function (thStyle) { return '<th style="' + thStyle + 'width:30px;"><input type="checkbox" id="poAll" onclick="PROC.poAll(this.checked)" style="width:15px;height:15px;cursor:pointer;"></th>'; },
+        done: function (item) { return PO.done[item] || null; },
+        rowAttr: function (d, rowBg) {
+            const r = { item: d.itemNo };
+            return ' data-po-row="' + escAttr(d.itemNo) + '" style="' + (PO.sel[d.itemNo] || PO.done[d.itemNo] ? "" : rowBg) + poRowStyle(r) + '"' + (PO.done[d.itemNo] ? "" : ' onclick="PROC.poRowClick(event,this.dataset.poRow)"');
+        },
+        tickCell: function (d) {
+            if (PO.done[d.itemNo]) return '<td style="' + TDC + 'color:#2e7d32;font-weight:700;">&#10003;</td>';
+            return '<td style="' + TDC + 'white-space:nowrap;"><input type="checkbox" data-po-tick="' + escAttr(d.itemNo) + '"' + (PO.sel[d.itemNo] ? " checked" : "")
+                + ' onclick="event.stopPropagation();PROC.poTick(this.dataset.poTick,this.checked)" style="width:15px;height:15px;cursor:pointer;">'
+                + (d.extra ? ' <a href="#" title="Remove this added line" data-po-rm="' + escAttr(d.itemNo) + '" onclick="event.stopPropagation();PROC.poRemove(this.dataset.poRm);return false;" style="color:#c62828;text-decoration:none;font-weight:700;">&times;</a>' : "") + "</td>";
+        },
+        badge: function (d) {
+            if (PO.done[d.itemNo]) return ' <span style="white-space:nowrap;">' + badge("ON " + PO.done[d.itemNo].no, "#2e7d32") + wiiseLink(PO.done[d.itemNo].no) + "</span>";
+            return d.extra ? " " + badge("ADDED", "#455a64") : "";
+        },
+        // a quantity typed in the planner's own box ticks the line
+        touched: function (item) {
+            if (!poContOn() || PO.done[item]) return;
+            const d = PO._cont.find(function (x) { return x.itemNo === item; });
+            if (d && d.orderQty > 0 && !PO.sel[item]) { PO.sel[item] = true; poPaint(item); }
+            poSync();
+        },
+        addStrip: function () {
+            const have = {};
+            if (typeof containerPlanData !== "undefined") for (const d of containerPlanData) have[d.itemNo] = 1;
+            return '<div style="padding:10px 0 4px;font-size:12.5px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' + poAddHtml(have) + "</div>";
+        },
+        // the planner rebuilt its list (a filter changed): put the added lines back
+        extras: function (list) {
+            if (!poContOn()) return;
+            const have = {};
+            for (const d of list) have[d.itemNo] = 1;
+            for (const e of PO.extra) if (!have[e.item] && e.vendor === selectedVendor) { list.push(poContRow(e.item, PO.qty[e.item] || 0)); have[e.item] = 1; }
+        },
+        after: function () { if (poContOn() && wsTab === "container") poSync(); else syncPoButton(); },
+    };
     function itemVendorShown(e) { return !selectedVendor || e.vendor === selectedVendor; }
     function poVendorItems(v, have) {
         let h = "", n = 0;
@@ -472,7 +543,7 @@ const PROC = (function () {
     // quantity box keeps the cursor while typing).
     function poSelected() {
         const out = [];
-        for (const r of PO._rows) if (poIsSel(r)) { const q = Math.round(poQtyOf(r) * 1000) / 1000; out.push({ item: r.item, desc: r.desc, vendor: r.vendor, q: q, mult: r.mult, unit: r.unit }); }
+        for (const r of poLive()) if (poIsSel(r)) { const q = Math.round(poQtyOf(r) * 1000) / 1000; out.push({ item: r.item, desc: r.desc, vendor: r.vendor, q: q, mult: r.mult, unit: r.unit }); }
         return out;
     }
     function poSync() {
@@ -482,13 +553,11 @@ const PROC = (function () {
         for (const l of sel) { q += l.q || 0; v += (l.q || 0) * (l.unit || 0); }
         if (el) el.textContent = sel.length ? "Ticked: " + sel.length + (sel.length === 1 ? " line · " : " lines · ") + qty(q) + " units · about " + money(v) : "Nothing ticked yet";
         const all = document.getElementById("poAll");
-        if (all) { const open = PO._rows.filter(function (r) { return !PO.done[r.item]; }); all.checked = open.length > 0 && open.every(function (r) { return PO.sel[r.item]; }); }
+        if (all) { const open = poLive().filter(function (r) { return !PO.done[r.item]; }); all.checked = open.length > 0 && open.every(function (r) { return PO.sel[r.item]; }); }
         syncPoButton();
     }
     function poPaint(item) {
-        const host = document.getElementById("wsProcureHost");
-        if (!host) return;
-        host.querySelectorAll("tr[data-po-row]").forEach(function (tr) {
+        document.querySelectorAll("tr[data-po-row]").forEach(function (tr) {
             if (item != null && tr.dataset.poRow !== String(item)) return;
             const r = { item: tr.dataset.poRow };
             tr.setAttribute("style", poRowStyle(r));
@@ -503,7 +572,7 @@ const PROC = (function () {
         poTick(item, !PO.sel[item]);
     }
     function poAll(on) {
-        for (const r of PO._rows) { if (PO.done[r.item]) continue; if (on) PO.sel[r.item] = true; else delete PO.sel[r.item]; }
+        for (const r of poLive()) { if (PO.done[r.item]) continue; if (on) PO.sel[r.item] = true; else delete PO.sel[r.item]; }
         poPaint(null); poSync();
     }
     function poQty(item, v) {
@@ -512,8 +581,8 @@ const PROC = (function () {
         if (PO.qty[item] > 0 && !PO.sel[item] && !PO.done[item]) { PO.sel[item] = true; poPaint(item); }   // typing a quantity ticks the line
         poSync();
     }
-    function poAddOpen() { PO.adding = true; PO.addErr = ""; render(); const el = document.getElementById("poAddItem"); if (el && el.focus) el.focus(); }
-    function poAddClose() { PO.adding = false; PO.addErr = ""; render(); }
+    function poAddOpen() { PO.adding = true; PO.addErr = ""; poRedraw(); const el = document.getElementById("poAddItem"); if (el && el.focus) el.focus(); }
+    function poAddClose() { PO.adding = false; PO.addErr = ""; poRedraw(); }
     function poFindItem(code) {
         const want = String(code || "").trim().toLowerCase();
         if (!want) return null;
@@ -531,35 +600,49 @@ const PROC = (function () {
         else if (!(q > 0)) PO.addErr = "Enter a quantity above zero.";
         else if (PO.done[item]) PO.addErr = item + " is already on " + PO.done[item].no + " today.";
         else if ((vendorMapping[item] || []).length && (vendorMapping[item] || []).indexOf(selectedVendor) === -1) PO.addErr = item + " belongs to " + vlabel(itemVendor(item)) + ", not this vendor.";
-        if (PO.addErr) { render(); const e2 = document.getElementById("poAddItem"); if (e2) { e2.value = iEl.value; if (e2.focus) e2.focus(); } return; }
-        if (!PO._rows.some(function (r) { return r.item === item; }) && !PO.extra.some(function (e) { return e.item === item; })) PO.extra.push({ item: item, vendor: selectedVendor });
+        if (PO.addErr) { poRedraw(); const e2 = document.getElementById("poAddItem"); if (e2) { e2.value = iEl.value; if (e2.focus) e2.focus(); } return; }
+        if (PO.src === "container") {   // quantity is in each; the planner shows it in its own units
+            const d = containerPlanData.find(function (x) { return x.itemNo === item; });
+            if (d) d.orderQty = q;
+            else { containerPlanData.push(poContRow(item, q)); if (!PO.extra.some(function (e) { return e.item === item; })) PO.extra.push({ item: item, vendor: selectedVendor }); }
+        } else if (!PO._rows.some(function (r) { return r.item === item; }) && !PO.extra.some(function (e) { return e.item === item; })) PO.extra.push({ item: item, vendor: selectedVendor });
         PO.qty[item] = q; PO.sel[item] = true;
-        render();
+        poRedraw();
         const again = document.getElementById("poAddItem");
         if (again && again.focus) again.focus();
     }
     function poRemove(item) {
         PO.extra = PO.extra.filter(function (e) { return e.item !== item; });
         delete PO.sel[item]; delete PO.qty[item];
-        render();
+        if (PO.src === "container" && typeof containerPlanData !== "undefined") { const i = containerPlanData.findIndex(function (d) { return d.itemNo === item && d.extra; }); if (i !== -1) containerPlanData.splice(i, 1); }
+        poRedraw();
     }
-    function poExit() { PO.on = false; PO.adding = false; PO.addErr = ""; PO.sel = {}; PO.qty = {}; PO.extra = []; render(); }
+    function poExit() { if (PO.src === "container") poDropContExtras(); PO.on = false; PO.adding = false; PO.addErr = ""; PO.sel = {}; PO.qty = {}; PO.extra = []; poRedraw(); syncPoButton(); }
 
     // The button at the top right of the Buy List: Prepare PO → Approve PO.
     function syncPoButton() {
         const b = document.getElementById("wsPreparePoBtn");
         if (!b) return;
-        const show = wsMode && wsTab === "p_buy" && enabled() && !!D;
+        const show = wsMode && ((wsTab === "p_buy" && enabled() && !!D) || (wsTab === "container" && typeof wsContainerReady === "function" && wsContainerReady()));
         b.style.display = show ? "" : "none";
         if (!show) return;
-        b.textContent = PO.on ? "Approve PO" : "Prepare PO";
-        b.style.background = PO.on ? "#2e7d32" : "";
-        b.style.color = PO.on ? "white" : "";
-        b.style.borderColor = PO.on ? "#2e7d32" : "";
+        const on = PO.on && PO.src === poCur();
+        b.textContent = on ? "Approve PO" : "Prepare PO";
+        b.style.background = on ? "#2e7d32" : "";
+        b.style.color = on ? "white" : "";
+        b.style.borderColor = on ? "#2e7d32" : "";
     }
     function poButton() {
         if (PO.busy) return;
-        if (!PO.on) { PO.on = true; PO.sel = {}; PO.qty = {}; PO.extra = []; PO.adding = false; S.pages = {}; render(); return; }
+        const cur = poCur();
+        if (!PO.on || PO.src !== cur) {
+            const prev = PO.on ? PO.src : "";   // an order form left open on the other list is closed first
+            if (prev === "container") poDropContExtras();
+            PO.on = true; PO.src = cur; PO.sel = {}; PO.qty = {}; PO.extra = []; PO.adding = false; S.pages = {};
+            if (prev === "buy") { const h = document.getElementById("wsProcureHost"); if (h) h.innerHTML = ""; } else if (prev === "container" && typeof renderContainerPlanTable === "function") renderContainerPlanTable(containerNoCubageItems);
+            poRedraw(); syncPoButton();
+            return;
+        }
         poApprove();
     }
     // Branch for the order: the Location filter when exactly one real branch is chosen.
@@ -646,9 +729,10 @@ const PROC = (function () {
                 if (r.error) return '<div style="margin-top:8px;padding:9px 12px;border-radius:6px;background:#ffebee;border:1px solid #ef9a9a;color:#b71c1c;font-size:13px;"><strong>' + esc(vlabel(r.vendor)) + " — not created.</strong><br>" + esc(r.error) + "</div>";
                 return '<div style="margin-top:8px;padding:9px 12px;border-radius:6px;background:#e8f5e9;border:1px solid #a5d6a7;color:#1b5e20;font-size:13px;"><strong>' + esc(r.number) + "</strong>" + wiiseLink(r.number).replace("font-size:11px;opacity:0.7;", "font-size:15px;font-weight:700;") + " created for " + esc(vlabel(r.vendor)) + " — " + r.ok.length + (r.ok.length === 1 ? " line" : " lines") + (r.demo ? " (demo only, nothing sent to Wiise)" : "")
                     + (r.assigned ? " · assigned to <strong>" + esc(r.assigned) + "</strong>" : "") + (r.assignNote ? '<div style="margin-top:6px;color:#8d6e00;">' + esc(r.assignNote) + "</div>" : "")
+                    + (r.unitCheck && r.unitCheck.length ? '<div style="margin-top:6px;color:#8d6e00;"><strong>Check the unit of measure in Wiise on:</strong> ' + esc(r.unitCheck.join(", ")) + " (the quantity was sent in each).</div>" : "")
                     + (r.failed.length ? '<div style="margin-top:6px;color:#b71c1c;"><strong>Not added:</strong> ' + r.failed.map(function (f) { return esc(f.item) + " (" + esc(f.why) + ")"; }).join("; ") + "</div>" : "") + "</div>";
             }).join("")
-                + '<div style="margin-top:10px;font-size:12.5px;color:#555;">The arrow next to the number opens the order in Wiise. Check it there, then release it. The lines are now marked on the Buy List; the rest are still free for another purchase order.</div>'
+                + '<div style="margin-top:10px;font-size:12.5px;color:#555;">The arrow next to the number opens the order in Wiise. Check it there, then release it. The lines are now marked in the list; the rest are still free for another purchase order.</div>'
                 + '<div style="margin-top:16px;text-align:right;">' + btn("Close", "poClose()", true, "poDlgOk") + "</div>";
         }
         ov.innerHTML = '<div style="background:white;border-radius:12px;padding:22px 26px;width:min(760px,94vw);max-height:90vh;overflow-y:auto;box-shadow:0 12px 40px rgba(0,0,0,0.35);">' + h + "</div>";
@@ -707,20 +791,36 @@ const PROC = (function () {
             const gone = await drop();
             throw new Error((e.message || String(e)) + (gone ? " The empty order " + po.number + " was removed again." : " The empty order " + po.number + " is still in Wiise; please delete it there."));
         }
-        const ok = [], failed = [];
+        // Quantities here are in each (the item's base unit). Without a unit Wiise uses the
+        // item's purchase unit (30 would become 30 BOX), so the base unit is sent on every line.
+        const baseUnit = {};
+        try {
+            say(po.number + ": checking units…");
+            for (let i = 0; i < lines.length; i += 12) {
+                const flt = lines.slice(i, i + 12).map(function (l) { return "number eq '" + String(l.item).replace(/'/g, "''") + "'"; }).join(" or ");
+                const ri = await fetch(base + "/items?$select=number,baseUnitOfMeasureCode&$filter=" + encodeURIComponent(flt), { headers: await hdr() });
+                if (ri.ok) for (const it of ((await ri.json()).value || [])) if (it.baseUnitOfMeasureCode) baseUnit[it.number] = it.baseUnitOfMeasureCode;
+            }
+        } catch (e) { console.warn("Item units not readable:", e.message || e); }
+        const ok = [], failed = [], unitCheck = [];
         for (let i = 0; i < lines.length; i++) {
             const l = lines[i];
             say(po.number + ": adding line " + (i + 1) + " of " + lines.length + " (" + l.item + ")…");
             try {
-                r = await fetch(base + "/purchaseOrders(" + po.id + ")/purchaseOrderLines", { method: "POST", headers: await hdr(), body: JSON.stringify({ lineType: "Item", lineObjectNumber: l.item, quantity: l.q }) });
-                if (r.ok) ok.push(l); else failed.push({ item: l.item, why: poErrText(r.status, await r.text()) });
+                r = await fetch(base + "/purchaseOrders(" + po.id + ")/purchaseOrderLines", { method: "POST", headers: await hdr(), body: JSON.stringify(Object.assign({ lineType: "Item", lineObjectNumber: l.item, quantity: l.q }, baseUnit[l.item] ? { unitOfMeasureCode: baseUnit[l.item] } : {})) });
+                if (r.ok) {
+                    ok.push(l);
+                    let made = {};
+                    try { made = await r.json(); } catch (e) {}
+                    if (!baseUnit[l.item] || (made.unitOfMeasureCode && made.unitOfMeasureCode !== baseUnit[l.item])) unitCheck.push(l.item + (made.unitOfMeasureCode ? " (" + made.unitOfMeasureCode + ")" : ""));
+                } else failed.push({ item: l.item, why: poErrText(r.status, await r.text()) });
             } catch (e) { failed.push({ item: l.item, why: e.message || String(e) }); }
         }
         if (!ok.length) {
             const gone = await drop();
             throw new Error("No line could be added (" + (failed[0] ? failed[0].item + ": " + failed[0].why : "unknown reason") + ")." + (gone ? " The empty order " + po.number + " was removed again." : " The empty order " + po.number + " is still in Wiise; please delete it there."));
         }
-        return { number: po.number, ok: ok, failed: failed, assigned: assigned, assignNote: assignNote };
+        return { number: po.number, ok: ok, failed: failed, assigned: assigned, assignNote: assignNote, unitCheck: unitCheck };
     }
     async function poSend() {
         const d = PO.dlg;
@@ -742,7 +842,7 @@ const PROC = (function () {
         }
         PO.busy = false;
         PO.dlg = { step: "result", results: results };
-        render();
+        poRedraw();
         poDrawDialog();
     }
 
@@ -1441,7 +1541,7 @@ const PROC = (function () {
         host.innerHTML = html;
         if (keep && host.querySelector) { const s2 = host.querySelector(".table-scroll"); if (s2) { s2.scrollTop = keep.t; } }
         fitTables();
-        if (wsTab === "p_buy" && PO.on) poSync(); else syncPoButton();
+        if (wsTab === "p_buy" && poBuyOn()) poSync(); else syncPoButton();
     }
     function exportCSV() {
         if (!S.last) return;
@@ -1547,6 +1647,6 @@ const PROC = (function () {
         openPO: openPO, clearPO: clearPO, leaveFocus: leaveFocus,
         syncPoButton: syncPoButton, poButton: poButton, poTick: poTick, poRowClick: poRowClick, poAll: poAll, poQty: poQty,
         poAddOpen: poAddOpen, poAddClose: poAddClose, poAdd: poAdd, poRemove: poRemove, poExit: poExit,
-        poClose: poClose, poSetBranch: poSetBranch, poApproved: poApproved, poSend: poSend, _po: PO, _wiiseCreatePO: wiiseCreatePO,
+        poC: poC, poClose: poClose, poSetBranch: poSetBranch, poApproved: poApproved, poSend: poSend, _po: PO, _wiiseCreatePO: wiiseCreatePO,
         _state: S, _data: function () { return D; } };
 })();

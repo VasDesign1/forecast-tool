@@ -10,7 +10,7 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
     <script src="https://alcdn.msauth.net/browser/2.38.0/js/msal-browser.min.js"></script>
     <script src="bc-fetchers.js?v=10"></script>
-    <script src="procure.js?v=10"></script>
+    <script src="procure.js?v=11"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;500;600;700&family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600;700;900&family=JetBrains+Mono:wght@400;500;700&family=Space+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
@@ -1415,7 +1415,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
         <div id="wsTabs" style="display:none;align-items:center;gap:8px;flex-wrap:wrap;">
             <span id="wsTabBtns" style="display:flex;gap:8px;flex-wrap:wrap;"></span>
             <span style="margin-left:auto;display:flex;gap:8px;">
-                <button class="btn btn-outline" id="wsPreparePoBtn" onclick="PROC.poButton()" style="display:none;padding:8px 14px;font-weight:700;" data-help="&lt;strong&gt;Prepare PO / Approve PO&lt;/strong&gt;Prepare PO turns the Buy List into an order form: tick lines, change quantities, add items. Approve PO then asks you to confirm and, if you say yes, creates the purchase order in Wiise (Open, not released).">Prepare PO</button>
+                <button class="btn btn-outline" id="wsPreparePoBtn" onclick="PROC.poButton()" style="display:none;padding:8px 14px;font-weight:700;" data-help="&lt;strong&gt;Prepare PO / Approve PO&lt;/strong&gt;Prepare PO turns the list (Buy List or Container Planner) into an order form: tick lines, change quantities, add items. Approve PO then asks you to confirm and, if you say yes, creates the purchase order in Wiise (Open, not released).">Prepare PO</button>
                 <button class="btn btn-outline" id="wsExportCsvBtn" onclick="wsExportCSV()" style="padding:8px 14px;">Export to Excel</button>
                 <button class="btn btn-outline" id="wsExportPoBtn" onclick="exportContainerPO()" style="padding:8px 14px;color:#1565c0;border-color:#1565c0;">Export to Excel for PO</button>
             </span>
@@ -4423,6 +4423,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
                 });
             }
 
+            if (typeof PROC !== 'undefined' && PROC.poC) PROC.poC.extras(containerPlanData);   // lines added while preparing a PO
             containerPlanData.sort((a, b) => (b.orderQty * b.cubagePerEach) - (a.orderQty * a.cubagePerEach));
             renderContainerPlanTable(itemsNoCubage);
         }
@@ -4787,6 +4788,9 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
             // Table
             const thStyle = 'background:#f3e5f5;padding:8px 10px;color:#7b1fa2;';
             let html = '';
+            // Prepare PO: the planner doubles as an order form (tick column, + Add item) — pieces come from procure.js
+            const pc = (typeof PROC !== 'undefined' && PROC.poC && PROC.poC.on()) ? PROC.poC : null;
+            if (pc) { pc.shown([]); html += pc.bar(); }
             if (containerPlanData.length > 0) {
                 html += '<div style="overflow-x:auto;"><table style="width:100%;font-size:12px;border-collapse:collapse;">';
                 const cCols = [
@@ -4797,6 +4801,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
                     {key:'totalCbm',label:'Total CBM',align:'right'}
                 ];
                 html += '<tr>';
+                if (pc) html += pc.head(thStyle);
                 for (const cc of cCols) {
                     let cls = 'sortable';
                     if (containerSortCol === cc.key) cls += containerSortDir === 'asc' ? ' sorted-asc' : ' sorted-desc';
@@ -4855,8 +4860,10 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
                     });
                 }
 
+                if (pc) pc.shown(displayRows.map(r => r.d));
                 for (const row of displayRows) {
                     const { idx: i, d, unitName, qtyPerUnit, orderUnits, itemCbm, isLocal, isOverseas } = row;
+                    const poDone = pc ? pc.done(d.itemNo) : null;
                     const initialOrderQty = (d.boxInfo && d.boxInfo.qtyPer > 1) ? Math.ceil(d.forecastQty / qtyPerUnit) * qtyPerUnit : d.forecastQty;
                     const changed = d.orderQty !== initialOrderQty;
                     let rowBg = changed ? 'background:#fff8e1;' : '';
@@ -4872,13 +4879,14 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
                         }
                     }
 
-                    html += '<tr style="' + rowBg + '">';
-                    html += '<td style="padding:5px 10px;border-bottom:1px solid #eee;"><a href="#" onclick="showItemDetail(\'' + escJS(d.itemNo) + '\');return false;" style="color:#1a237e;font-weight:600;text-decoration:underline;cursor:pointer;">' + esc(d.itemNo) + '</a></td>';
+                    html += pc ? '<tr' + pc.rowAttr(d, rowBg) + '>' + pc.tickCell(d) : '<tr style="' + rowBg + '">';
+                    html += '<td style="padding:5px 10px;border-bottom:1px solid #eee;"><a href="#" onclick="showItemDetail(\'' + escJS(d.itemNo) + '\');return false;" style="color:#1a237e;font-weight:600;text-decoration:underline;cursor:pointer;">' + esc(d.itemNo) + '</a>' + (pc ? pc.badge(d) : '') + '</td>';
                     html += '<td style="padding:5px 10px;border-bottom:1px solid #eee;">' + esc(d.description) + '</td>';
                     html += '<td style="padding:5px 10px;border-bottom:1px solid #eee;text-align:right;color:#888;">' + d.forecastQty.toLocaleString() + '</td>';
                     html += '<td style="padding:5px 10px;border-bottom:1px solid #eee;text-align:right;font-weight:600;">' + esc(unitName) + '</td>';
                     html += '<td style="padding:5px 10px;border-bottom:1px solid #eee;text-align:right;">' + qtyPerUnit + '</td>';
-                    html += '<td style="padding:5px 10px;border-bottom:1px solid #eee;text-align:right;"><input type="number" value="' + orderUnits + '" min="0" style="width:70px;padding:4px 6px;border:1px solid #ccc;border-radius:4px;text-align:right;font-size:12px;" onchange="updateContainerUnits(' + i + ',this.value)"></td>';
+                    if (poDone) html += '<td style="padding:5px 10px;border-bottom:1px solid #eee;text-align:right;font-weight:700;">' + orderUnits + '</td>';
+                    else html += '<td style="padding:5px 10px;border-bottom:1px solid #eee;text-align:right;"><input type="number" value="' + orderUnits + '" min="0" style="width:70px;padding:4px 6px;border:1px solid #ccc;border-radius:4px;text-align:right;font-size:12px;"' + (pc ? ' data-po-units="' + escAttr(d.itemNo) + '" oninput="updateContainerUnits(' + i + ',this.value);PROC.poC.touched(this.dataset.poUnits)"' : '') + ' onchange="updateContainerUnits(' + i + ',this.value)"></td>';
                     html += '<td id="each_' + i + '" style="padding:5px 10px;border-bottom:1px solid #eee;text-align:right;">' + d.orderQty.toLocaleString() + '</td>';
                     html += '<td style="padding:5px 10px;border-bottom:1px solid #eee;text-align:right;">' + d.cubagePerEach.toFixed(6) + '</td>';
                     html += '<td id="cbm_' + i + '" style="padding:5px 10px;border-bottom:1px solid #eee;text-align:right;font-weight:600;">' + itemCbm.toFixed(2) + '</td>';
@@ -4887,6 +4895,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
                 }
                 html += '</table></div>';
             }
+            if (pc) html += pc.addStrip();
 
             // (No-cubage exclusions are flagged in the summary row tile next
             // to Utilisation — no repeat banner down here.)
@@ -4899,6 +4908,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
                 newPanel.innerHTML = pfHtml;
                 document.getElementById('containerContent').appendChild(newPanel);
             }
+            if (typeof PROC !== 'undefined' && PROC.poC) PROC.poC.after();
         }
 
         function goPage(p) {
