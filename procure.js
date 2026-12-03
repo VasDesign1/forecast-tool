@@ -649,6 +649,53 @@ const PROC = (function () {
     }
     function poExit() { if (PO.src === "container") poDropContExtras(); PO.on = false; PO.adding = false; PO.addErr = ""; PO.sel = {}; PO.qty = {}; PO.extra = []; poRedraw(); syncPoButton(); }
 
+    // ----- are today's "ON PO…" marks still true? Asked of Wiise each time the order form opens -----
+    // Answer per PO number: null = the order is no longer in Wiise, { ITEM: 1, … } = the items
+    // on it now. A number missing from the answer means Wiise could not be asked: leave the mark.
+    async function wiisePoLines(numbers) {
+        const out = {};
+        const base = BC_API_URL + "/companies(" + (await bcGetCompanyId()) + ")";
+        for (let i = 0; i < numbers.length; i += 10) {
+            const part = numbers.slice(i, i + 10);
+            const flt = part.map(function (n) { return "number eq '" + String(n).replace(/'/g, "''") + "'"; }).join(" or ");
+            const r = await fetch(base + "/purchaseOrders?$select=id,number&$expand=purchaseOrderLines($select=lineObjectNumber)&$filter=" + encodeURIComponent(flt),
+                { headers: { Authorization: "Bearer " + (await bcGetToken()), Accept: "application/json" } });
+            if (!r.ok) continue;
+            const j = await r.json();
+            if (!j || !Array.isArray(j.value)) continue;
+            for (const n of part) out[n] = null;
+            for (const po of j.value) {
+                if (!Array.isArray(po.purchaseOrderLines)) { delete out[po.number]; continue; }   // lines not readable: unknown
+                const items = {};
+                for (const l of po.purchaseOrderLines) if (l.lineObjectNumber) items[String(l.lineObjectNumber).toUpperCase()] = 1;
+                out[po.number] = items;
+            }
+        }
+        return out;
+    }
+    let _poVerifying = false;
+    async function poVerifyDone() {
+        if (_poVerifying) return;
+        const nos = {};
+        for (const item in PO.done) { const no = PO.done[item] && PO.done[item].no; if (no && !/^PO-DEMO-/.test(no)) nos[no] = 1; }
+        if (!Object.keys(nos).length) return;
+        let signedIn = false;
+        try { signedIn = !!(bcMsalInstance && bcMsalInstance.getAllAccounts()[0]); } catch (e) {}
+        if (!signedIn) return;
+        _poVerifying = true;
+        try {
+            const res = await wiisePoLines(Object.keys(nos));
+            let changed = false;
+            for (const item in PO.done) {
+                const no = PO.done[item].no;
+                if (!(no in res)) continue;
+                if (res[no] === null || !res[no][String(item).toUpperCase()]) { delete PO.done[item]; changed = true; }
+            }
+            if (changed) { poSaveDone(); if (PO.on) poRedraw(); }
+        } catch (e) { console.warn("PO marks not checked:", e.message || e); }
+        finally { _poVerifying = false; }
+    }
+
     // The button at the top right of the Buy List: Prepare PO → Approve PO.
     function syncPoButton() {
         const b = document.getElementById("wsPreparePoBtn");
@@ -671,6 +718,7 @@ const PROC = (function () {
             PO.on = true; PO.src = cur; PO.sel = {}; PO.qty = {}; PO.extra = []; PO.adding = false; S.pages = {};
             if (prev === "buy") { const h = document.getElementById("wsProcureHost"); if (h) h.innerHTML = ""; } else if (prev === "container" && typeof renderContainerPlanTable === "function") renderContainerPlanTable(containerNoCubageItems);
             poRedraw(); syncPoButton();
+            poVerifyDone();   // drops the marks of orders / lines deleted in Wiise since (not waited for)
             return;
         }
         poApprove();
@@ -1691,6 +1739,6 @@ const PROC = (function () {
         openPO: openPO, clearPO: clearPO, leaveFocus: leaveFocus,
         syncPoButton: syncPoButton, poButton: poButton, poTick: poTick, poRowClick: poRowClick, poAll: poAll, poQty: poQty,
         poAddOpen: poAddOpen, poAddClose: poAddClose, poAdd: poAdd, poRemove: poRemove, poExit: poExit,
-        tile: tile, poC: poC, poClose: poClose, poSetBranch: poSetBranch, poApproved: poApproved, poSend: poSend, _po: PO, _wiiseCreatePO: wiiseCreatePO,
+        tile: tile, poC: poC, poClose: poClose, poSetBranch: poSetBranch, poApproved: poApproved, poSend: poSend, _po: PO, _wiiseCreatePO: wiiseCreatePO, _wiisePoLines: wiisePoLines, _poVerifyDone: poVerifyDone,
         _state: S, _data: function () { return D; } };
 })();
