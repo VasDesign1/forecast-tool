@@ -10,7 +10,7 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
     <script src="https://alcdn.msauth.net/browser/2.38.0/js/msal-browser.min.js"></script>
     <script src="bc-fetchers.js?v=10"></script>
-    <script src="procure.js?v=11"></script>
+    <script src="procure.js?v=12"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;500;600;700&family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600;700;900&family=JetBrains+Mono:wght@400;500;700&family=Space+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
@@ -6331,6 +6331,20 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
             return h;
         }
 
+        // Small button next to a vendor (Order Planner, Priority Lanes): opens the Buy List
+        // with that vendor in the Vendor filter. Every other filter stays as it is.
+        function buyListBtn(v) {
+            if (!wsMode || !v || v === '__none__' || typeof PROC === 'undefined' || !PROC.enabled()) return '';
+            return '<button type="button" class="buylist-jump" data-v="' + escAttr(v) + '" onclick="event.stopPropagation();goBuyList(this.dataset.v)"'
+                + ' title="Open the Buy List for this vendor"'
+                + ' data-help="&lt;strong&gt;Buy List&lt;/strong&gt;Opens the Buy List with this vendor in the Vendor filter. The other filters stay as they are."'
+                + ' style="flex-shrink:0;padding:1px 8px;border:1px solid #1a237e;border-radius:10px;background:white;color:#1a237e;font-size:10px;font-weight:700;cursor:pointer;white-space:nowrap;line-height:1.5;">Buy List &rarr;</button>';
+        }
+        function goBuyList(v) {
+            selectVendor(v);
+            wsSelectTab('p_buy');
+        }
+
         function renderPlannerContent() {
             if (plannerTab === 'lanes') { renderPlannerLanesView(); return; }
             // Tab view vendor drill-down: this vendor's schedule inline, with a way back
@@ -6341,7 +6355,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
                 const label = v === '__none__' ? 'No vendor assigned' : vendorDisplayLabel(v);
                 let sm = '<div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin-bottom:12px;font-size:12px;">'
                     + plannerChip(false, 'wsPlannerVendorBack()', '&larr; All vendors')
-                    + '<strong style="color:#1a237e;font-size:14px;">' + esc(label) + '</strong>'
+                    + '<strong style="color:#1a237e;font-size:14px;">' + esc(label) + '</strong>' + buyListBtn(v)
                     + '<span style="color:#666;">' + vRows.length + ' items · <strong style="color:#e65100;">'
                     + fmtCeil(vRows.reduce((a, r) => a + r[perK], 0)) + '</strong> ' + plannerPerLabel().toLowerCase() + ' · '
                     + fmtCeil(vRows.reduce((a, r) => a + r.net, 0)) + ' net over ' + plannerState.months + ' months</span></div>';
@@ -6403,7 +6417,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
                     const isNone = v === '__none__';
                     const encKey = encodeURIComponent(v).replace(/'/g, '%27');
                     html += '<div class="pv-tile" onclick="openPlannerVendor(\'' + encKey + '\')" style="cursor:pointer;background:' + (isNone ? '#f5f5f5' : '#e8eaf6') + ';border:1px solid ' + (isNone ? '#ddd' : '#c5cae9') + ';border-radius:10px;padding:10px 12px;transition:box-shadow 0.15s;">'
-                        + '<div style="font-weight:700;color:#1a237e;font-size:13px;">' + (isNone ? 'No vendor' : esc(v)) + '</div>'
+                        + '<div style="font-weight:700;color:#1a237e;font-size:13px;display:flex;justify-content:space-between;align-items:center;gap:6px;"><span>' + (isNone ? 'No vendor' : esc(v)) + '</span>' + buyListBtn(v) + '</div>'
                         + '<div style="font-size:10px;color:#666;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="' + escAttr(isNone ? 'Items without an assigned vendor' : (vendorNames[v] || '')) + '">' + (isNone ? 'Unassigned items' : esc(vendorNames[v] || '&nbsp;')) + '</div>'
                         + '<div style="margin-top:6px;display:flex;justify-content:space-between;font-size:11px;"><span style="color:#888;">' + vRows.length + ' item' + (vRows.length === 1 ? '' : 's') + '</span><span style="font-weight:700;color:#e65100;">' + Math.round(subPer).toLocaleString() + ' / ' + (s.period === 'weekly' ? 'wk' : 'mo') + '</span></div>'
                         + '</div>';
@@ -6519,7 +6533,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
                           + ' style="background:white;border:1px solid #dfe3f0;border-left:3px solid ' + color + ';border-radius:8px;padding:8px 10px;margin-bottom:6px;cursor:pointer;">'
                           + '<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;">'
                           + '<span style="font-weight:700;color:#1a237e;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + (open ? '&#x25BE; ' : '&#x25B8; ') + esc(vk === '__none__' ? 'No vendor assigned' : vk) + '</span>'
-                          + '<span style="font-size:11px;color:' + color + ';font-weight:700;white-space:nowrap;">' + tot + '</span></div>'
+                          + '<span style="display:inline-flex;align-items:center;gap:6px;flex-shrink:0;">' + buyListBtn(vk) + '<span style="font-size:11px;color:' + color + ';font-weight:700;white-space:nowrap;">' + tot + '</span></span></div>'
                           + '<div style="display:flex;justify-content:space-between;gap:8px;font-size:10px;color:#999;">'
                           + '<span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + esc(vname) + '</span><span style="flex-shrink:0;">' + items.length + ' items</span></div>'
                           + '</div>';

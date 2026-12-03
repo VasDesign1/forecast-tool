@@ -31,6 +31,7 @@ const PROC = (function () {
         sort: {}, pages: {}, last: null,
         poFilter: "all", poItem: null, poKeep: false, buyWindow: 14, runwayAll: false, runwayWeeks: 12,
         trNoMin: false, mmAll: false, slowMonths: 6, slowCat: "all", vendor: null, backFilter: "all",
+        tile: {},   // tab id → label of the summary tile clicked as a filter
     };
     let leadOv = {};
     try { leadOv = JSON.parse(localStorage.getItem("forecastProcLead") || "{}") || {}; } catch (e) { leadOv = {}; }
@@ -142,12 +143,29 @@ const PROC = (function () {
     }
 
     // ---------- generic pieces ----------
-    function tiles(list) {
+    // Summary tiles. A tile that can filter the table is clickable (same feel as the sales tool):
+    // click = show only those rows, gold outline, the other tiles dim; click again = everything.
+    //   f(row)      → generic filter, remembered per tab in S.tile[id]
+    //   call / off  → the tile drives an existing filter instead (on = that filter is active now)
+    function tiles(list, id) {
+        const pick = id ? S.tile[id] : null;
+        const isOn = function (t) { return t.call ? !!t.on : !!(t.f && id && pick === t.l); };
+        const anyOn = list.some(isOn);
         return '<div style="padding:12px 18px 4px;display:flex;gap:10px;flex-wrap:wrap;">' + list.map(function (t) {
-            return '<div style="background:#e8eaf6;border-radius:8px;padding:10px 16px;min-width:128px;"' + (t.h ? H(t.l, t.h) : "") + ">"
+            const can = !!(t.call || (t.f && id)), on = isOn(t);
+            const tip = can ? (on ? " Click again to show everything." : " Click to show only these.") : "";
+            return '<div style="background:#e8eaf6;border-radius:8px;padding:10px 16px;min-width:128px;'
+                + (can ? "cursor:pointer;user-select:none;" : "") + (on ? "outline:3px solid #ffd54f;outline-offset:1px;" : (anyOn ? "opacity:0.5;" : "")) + '"'
+                + (can ? (t.call ? ' onclick="PROC.' + (on ? t.off : t.call) + '"' : ' data-tid="' + escAttr(id) + '" data-tl="' + escAttr(t.l) + '" onclick="PROC.tile(this.dataset.tid,this.dataset.tl)"') : "")
+                + ((t.h || can) ? H(t.l, (t.h || "") + tip) : "") + ">"
                 + '<div style="font-size:20px;font-weight:700;color:' + (t.c || "#1a237e") + ';">' + t.v + "</div>"
                 + '<div style="font-size:11px;color:#888;text-transform:uppercase;letter-spacing:0.5px;">' + esc(t.l) + "</div></div>";
         }).join("") + "</div>";
+    }
+    function tile(id, label) { S.tile[id] = S.tile[id] === label ? null : label; S.pages = {}; render(); }
+    function tileRows(id, list, rows) {
+        const t = S.tile[id] ? list.find(function (x) { return x.f && x.l === S.tile[id]; }) : null;
+        return t ? rows.filter(t.f) : rows;
     }
     function chip(active, call, label) { return plannerChip(active, "PROC." + call, label); }
     function note(text, warn) {
@@ -177,6 +195,7 @@ const PROC = (function () {
             return String(x).localeCompare(String(y)) * st.d;
         });
         S.last = { id: id, cols: cols, rows: rows };
+        if (id === "po" || id === "vd_po") _poTint = { n: 0, m: {} };
         const lim = viewBase() * (S.pages[id] || 1);
         let h = '<div class="table-scroll proc-fit"><table><thead><tr>';
         for (const c of cols) {
@@ -229,8 +248,16 @@ const PROC = (function () {
         if (r.late >= -7) return badge(r.late === 0 ? "due today" : "due in " + (-r.late) + " d", "#e65100");
         return '<span style="color:#888;">in ' + (-r.late) + " d</span>";
     }
+    // Lines of the same purchase order carry the same colour, handed out in the order the
+    // orders appear on screen (so neighbours differ; with many orders the colours come round again).
+    const PO_TINTS = ["#bbdefb", "#f8bbd0", "#c8e6c9", "#ffe0b2", "#d1c4e9", "#b2ebf2", "#fff59d", "#e1bee7", "#dcedc8", "#ffccbc", "#d7ccc8", "#cfd8dc"];
+    let _poTint = { n: 0, m: {} };
+    function poTint(doc) {
+        if (_poTint.m[doc] == null) _poTint.m[doc] = _poTint.n++;
+        return PO_TINTS[_poTint.m[doc] % PO_TINTS.length];
+    }
     const PO_COLS = [
-        { k: "doc", t: "PO No.", h: "The purchase order number in Wiise. The small arrow opens the order in Wiise.", f: function (r) { return '<span style="white-space:nowrap;">' + esc(r.doc) + wiiseLink(r.doc) + "</span>"; }, csv: function (r) { return r.doc; } },
+        { k: "doc", t: "PO No.", h: "The purchase order number in Wiise. Lines of the same order have the same colour. The small arrow opens the order in Wiise.", f: function (r) { return '<span style="white-space:nowrap;"><span style="display:inline-block;padding:1px 8px;border-radius:10px;font-weight:600;color:#1a237e;background:' + poTint(r.doc) + ';">' + esc(r.doc) + "</span>" + wiiseLink(r.doc) + "</span>"; }, csv: function (r) { return r.doc; } },
         { k: "vl", t: "Vendor", h: "Who the order was placed with.", f: function (r) { return '<a href="#" onclick="PROC.openVendor(\'' + escAttr(r.vendor) + '\');return false;" style="color:#1a237e;text-decoration:none;">' + esc(r.vl) + "</a>"; } },
         { k: "od", t: "Ordered", h: "The date on the purchase order.", f: function (r) { return dmy(r.od); } },
         { k: "item", t: "Item", h: "Item code. Click to open the item window.", f: function (r) { return itemLink(r.item); } },
@@ -270,8 +297,8 @@ const PROC = (function () {
                 { l: "Open orders", v: Object.keys(docs).length.toLocaleString(), h: "Purchase orders with something still to arrive." },
                 { l: "Open lines", v: all.length.toLocaleString(), h: "Order lines with a quantity still outstanding." },
                 { l: "On order", v: money(val), h: "Cost of everything still to arrive, before GST." },
-                { l: "Overdue lines", v: od.toLocaleString(), c: od ? "#c62828" : "#2e7d32", h: "Lines whose expected receipt date has passed. Worth " + money(odVal) + "." },
-                { l: "Due in 7 days", v: wk.toLocaleString(), c: "#e65100", h: "Lines expected within the next week." },
+                Object.assign({ l: "Overdue lines", v: od.toLocaleString(), c: od ? "#c62828" : "#2e7d32", h: "Lines whose expected receipt date has passed. Worth " + money(odVal) + "." }, S.poItem ? {} : { call: "set('poFilter','overdue')", off: "set('poFilter','all')", on: f === "overdue" }),
+                Object.assign({ l: "Due in 7 days", v: wk.toLocaleString(), c: "#e65100", h: "Lines expected within the next week." }, S.poItem ? {} : { call: "set('poFilter','week')", off: "set('poFilter','all')", on: f === "week" }),
             ]) + table("po", PO_COLS, rows, { k: "late", d: -1 }, S.poItem ? function () { return true; } : null));
     }
     // An On PO figure was clicked on another tab: show that item's lines, highlighted.
@@ -330,17 +357,20 @@ const PROC = (function () {
     function tabBuy() {
         if (!D) return shell("Buy List", "", "", missing());
         const w = S.buyWindow;
-        const rows = buyRows(w);
+        let rows = buyRows(w);
         const vs = {}; let now = 0, val = 0;
         for (const r of rows) { vs[r.vendor] = 1; if (r.orderIn <= 0) now++; val += r.val; }
         const controls = chip(w === 0, "set('buyWindow',0)", "Order now") + chip(w === 14, "set('buyWindow',14)", "Next 2 weeks") + chip(w === 30, "set('buyWindow',30)", "Next month") + chip(w === Infinity, "set('buyWindow',Infinity)", "Everything needed");
+        const tl = [
+            { l: "Items to order", v: rows.length.toLocaleString(), h: "Items whose order-by date falls inside the chosen window." },
+            { l: "Order now", v: now.toLocaleString(), c: now ? "#c62828" : "#2e7d32", h: "Items already at or past their order-by date.", f: function (r) { return r.orderIn <= 0; } },
+            { l: "Vendors", v: Object.keys(vs).length.toLocaleString(), h: "Vendors these items come from." },
+            { l: "Est. value", v: money(val), h: "Suggested quantities at unit cost. Items without a cost count as zero." },
+        ];
+        const all = rows;
+        rows = tileRows("buy", tl, all);
         return shell("Buy List", rows.length.toLocaleString() + " items to order", controls,
-            tiles([
-                { l: "Items to order", v: rows.length.toLocaleString(), h: "Items whose order-by date falls inside the chosen window." },
-                { l: "Order now", v: now.toLocaleString(), c: now ? "#c62828" : "#2e7d32", h: "Items already at or past their order-by date." },
-                { l: "Vendors", v: Object.keys(vs).length.toLocaleString(), h: "Vendors these items come from." },
-                { l: "Est. value", v: money(val), h: "Suggested quantities at unit cost. Items without a cost count as zero." },
-            ]) + (poBuyOn() ? poBody(rows)
+            tiles(tl, "buy") + (poBuyOn() ? poBody(rows)
                 : note("An item is listed when its stock position (on hand − sales orders + purchase orders) will reach the Min before a new order could arrive. Lead time: typed in on the Vendors tab, else measured from past receipts, else " + DEFAULT_LEAD + " days. Export to Excel gives a PO-ready list by vendor. <strong>Prepare PO</strong> (top right) turns this list into a purchase order.")
                     + table("buy", BUY_COLS, rows, { k: "orderIn", d: 1 })));
     }
@@ -922,8 +952,8 @@ const PROC = (function () {
                 { l: "Lines short", v: all.length.toLocaleString(), h: "Sales order lines stock on hand cannot fill." },
                 { l: "Orders affected", v: Object.keys(so).length.toLocaleString() },
                 { l: "Customers", v: Object.keys(cu).length.toLocaleString() },
-                { l: "Not covered", v: nopo.toLocaleString(), c: nopo ? "#c62828" : "#2e7d32", h: "Lines with no purchase order, or one too small, behind them." },
-                { l: "Covered late", v: late.toLocaleString(), c: "#e65100", h: "Lines whose purchase order is overdue or lands after the shipment date." },
+                { l: "Not covered", v: nopo.toLocaleString(), c: nopo ? "#c62828" : "#2e7d32", h: "Lines with no purchase order, or one too small, behind them.", call: "set('backFilter','nopo')", off: "set('backFilter','all')", on: f === "nopo" },
+                { l: "Covered late", v: late.toLocaleString(), c: "#e65100", h: "Lines whose purchase order is overdue or lands after the shipment date.", call: "set('backFilter','late')", off: "set('backFilter','all')", on: f === "late" },
                 { l: "Units short", v: qty(Math.ceil(units)) },
             ]) + (D.po ? "" : note("<strong>Open purchase orders not available</strong>, so every short line shows as NO PO.", true))
             + note("Stock on hand at each branch is given to that branch's sales orders in shipment-date order. Whatever is left short is matched to open purchase orders for the same branch, earliest expected date first.")
@@ -984,7 +1014,7 @@ const PROC = (function () {
     function tabRunway() {
         if (!D) return shell("Stock Runway", "", "", missing());
         const W = S.runwayWeeks;
-        const rows = runwayRows();
+        let rows = runwayRows();
         const cols = [
             { k: "rank", t: "Status", h: "NO PO: stock runs out and nothing is on order. PO LANDS LATE: an order is coming but after stock runs out. ORDER MORE: the open orders arrive in time but are not enough. OK: stock lasts the whole period.", f: function (r) { return badge(r.status, RUN_COLOR[r.status]); }, csv: function (r) { return r.status; } },
             { k: "item", t: "Item", f: function (r) { return itemLink(r.item); } },
@@ -1012,12 +1042,14 @@ const PROC = (function () {
         for (const r of rows) { if (r.rank === 0) nopo++; else if (r.rank === 1) late++; else if (r.rank === 2) moreN++; }
         const controls = chip(W === 8, "set('runwayWeeks',8)", "8 weeks") + chip(W === 12, "set('runwayWeeks',12)", "12 weeks") + chip(W === 26, "set('runwayWeeks',26)", "26 weeks")
             + '<span style="width:10px;"></span>' + chip(S.runwayAll, "set('runwayAll'," + (!S.runwayAll) + ")", "Show items that last");
+        const tl = [
+            { l: "Run out, no PO", v: nopo.toLocaleString(), c: nopo ? "#c62828" : "#2e7d32", h: "Items that run out with nothing on order.", f: function (r) { return r.rank === 0; } },
+            { l: "PO lands late", v: late.toLocaleString(), c: "#e65100", h: "Items that run out before their next purchase order arrives.", f: function (r) { return r.rank === 1; } },
+            { l: "Order more", v: moreN.toLocaleString(), c: "#ad1457", h: "Items whose open orders arrive in time but do not last the period.", f: function (r) { return r.rank === 2; } },
+        ];
+        rows = tileRows("runway", tl, rows);
         return shell("Stock Runway", rows.length.toLocaleString() + " items" + (S.runwayAll ? "" : " that run out within " + W + " weeks"), controls,
-            tiles([
-                { l: "Run out, no PO", v: nopo.toLocaleString(), c: nopo ? "#c62828" : "#2e7d32", h: "Items that run out with nothing on order." },
-                { l: "PO lands late", v: late.toLocaleString(), c: "#e65100", h: "Items that run out before their next purchase order arrives." },
-                { l: "Order more", v: moreN.toLocaleString(), c: "#ad1457", h: "Items whose open orders arrive in time but do not last the period." },
-            ]) + ((D.po && D.so) ? "" : note("<strong>Dated order lines not available</strong> — open orders are counted in the first week.", true))
+            tiles(tl, "runway") + ((D.po && D.so) ? "" : note("<strong>Dated order lines not available</strong> — open orders are counted in the first week.", true))
             + note("Week by week: stock on hand, plus purchase orders in the week they are expected, less sales orders in the week they are due, less forecast usage. Red = below zero, amber = below Min. Overdue purchase orders are counted as arriving this week.")
             + table("runway", cols, rows, { k: "out", d: 1 }));
     }
@@ -1162,18 +1194,21 @@ const PROC = (function () {
     ];
     function tabMinMax() {
         if (!locData || !locData.sku) return shell("Min/Max Review", "", "", note("<strong>Stockkeeping unit levels are not loaded.</strong> This tab needs Min/Max per branch, which comes with a snapshot or a live load.", true));
-        const rows = minmaxRows();
+        let rows = minmaxRows();
         const c = {};
         for (const r of rows) c[r.flag] = (c[r.flag] || 0) + 1;
         const controls = chip(S.mmAll, "set('mmAll'," + (!S.mmAll) + ")", "Show OK rows");
+        const flag = function (k) { return function (r) { return r.flag === k; }; };
+        const tl = [
+            { l: "No Min set", v: (c["NO MIN SET"] || 0).toLocaleString(), c: "#c62828", h: "Regularly used at the branch, but no reorder point.", f: flag("NO MIN SET") },
+            { l: "Min too low", v: (c["MIN TOO LOW"] || 0).toLocaleString(), c: "#e65100", h: "The Min would not cover the lead time.", f: flag("MIN TOO LOW") },
+            { l: "Max below need", v: (c["MAX BELOW NEED"] || 0).toLocaleString(), c: "#e65100", f: flag("MAX BELOW NEED") },
+            { l: "Min too high", v: (c["MIN TOO HIGH"] || 0).toLocaleString(), c: "#1565c0", h: "More safety stock than usage justifies.", f: flag("MIN TOO HIGH") },
+            { l: "No usage", v: (c["NO USAGE"] || 0).toLocaleString(), c: "#6a1b9a", h: "A Min is set but the item was not used at the branch in the date range.", f: flag("NO USAGE") },
+        ];
+        rows = tileRows("minmax", tl, rows);
         return shell("Min/Max Review", rows.length.toLocaleString() + " item × branch rows", controls,
-            tiles([
-                { l: "No Min set", v: (c["NO MIN SET"] || 0).toLocaleString(), c: "#c62828", h: "Regularly used at the branch, but no reorder point." },
-                { l: "Min too low", v: (c["MIN TOO LOW"] || 0).toLocaleString(), c: "#e65100", h: "The Min would not cover the lead time." },
-                { l: "Max below need", v: (c["MAX BELOW NEED"] || 0).toLocaleString(), c: "#e65100" },
-                { l: "Min too high", v: (c["MIN TOO HIGH"] || 0).toLocaleString(), c: "#1565c0", h: "More safety stock than usage justifies." },
-                { l: "No usage", v: (c["NO USAGE"] || 0).toLocaleString(), c: "#6a1b9a", h: "A Min is set but the item was not used at the branch in the date range." },
-            ]) + note("Suggested Min = usage during the lead time + " + SAFETY_DAYS + " days of safety stock. Suggested Max = suggested Min + two months of usage. Usage is this branch's own, over the date range at the top. Nothing is written back to Wiise.")
+            tiles(tl, "minmax") + note("Suggested Min = usage during the lead time + " + SAFETY_DAYS + " days of safety stock. Suggested Max = suggested Min + two months of usage. Usage is this branch's own, over the date range at the top. Nothing is written back to Wiise.")
             + table("minmax", MM_COLS, rows, { k: "rank", d: 1 }));
     }
 
@@ -1320,18 +1355,21 @@ const PROC = (function () {
     function tabVendors() {
         if (!D) return shell("Vendors", "", "", missing());
         if (S.vendor) return vendorDetail(S.vendor);
-        const rows = vendorRows();
+        let rows = vendorRows();
         let val = 0, od = 0, fy = 0, open = 0, wk = 0;
+        const wkV = {};
         for (const r of rows) { val += r.val; od += r.od; fy += r.fy; if (r.posN) open++; }
-        for (const r of (D.po || [])) if (lineOK(r[2], r[3]) && vendorOK(r[1]) && r[8]) { const l = dDiff(TODAY, r[8]); if (l <= 0 && l >= -7) wk++; }
+        for (const r of (D.po || [])) if (lineOK(r[2], r[3]) && vendorOK(r[1]) && r[8]) { const l = dDiff(TODAY, r[8]); if (l <= 0 && l >= -7) { wk++; wkV[r[1]] = 1; } }
+        const tl = [
+            { l: "On order", v: money(val), h: "Cost of everything still to arrive, before GST." },
+            { l: "Vendors with open POs", v: open.toLocaleString(), f: function (r) { return r.posN > 0; } },
+            { l: "Overdue lines", v: od.toLocaleString(), c: od ? "#c62828" : "#2e7d32", h: "Vendors with at least one overdue line.", f: function (r) { return r.od > 0; } },
+            { l: "Lines due in 7 days", v: wk.toLocaleString(), c: "#e65100", h: "Vendors with a line expected within the next week.", f: function (r) { return !!wkV[r.vendor]; } },
+            { l: "Spend FYTD", v: money(fy), h: "Invoiced purchases of stock items since 1 July.", f: function (r) { return r.fy > 0; } },
+        ];
+        rows = tileRows("vendors", tl, rows);
         return shell("Vendors", rows.length.toLocaleString() + " vendors", "",
-            tiles([
-                { l: "On order", v: money(val), h: "Cost of everything still to arrive, before GST." },
-                { l: "Vendors with open POs", v: open.toLocaleString() },
-                { l: "Overdue lines", v: od.toLocaleString(), c: od ? "#c62828" : "#2e7d32" },
-                { l: "Lines due in 7 days", v: wk.toLocaleString(), c: "#e65100" },
-                { l: "Spend FYTD", v: money(fy), h: "Invoiced purchases of stock items since 1 July." },
-            ]) + [missing("rc", "Purchase receipts"), missing("inv", "Invoiced purchase cost")].join("")
+            tiles(tl, "vendors") + [missing("rc", "Purchase receipts"), missing("inv", "Invoiced purchase cost")].join("")
             + note("Spend and receipts start at Wiise go-live (1 May 2026). Lead time is measured from order date to receipt; for orders already closed in Wiise the receipt's document date stands in for the order date, so check it and type the real figure in the vendor's detail when it looks wrong.")
             + table("vendors", V_COLS, rows, { k: "val", d: -1 }));
     }
@@ -1392,19 +1430,24 @@ const PROC = (function () {
         { k: "exVal", t: "Excess Value", n: 1, h: "Excess quantity at unit cost.", f: function (r) { return r.unit ? "<strong>" + money(r.exVal) + "</strong>" : "-"; } },
     ];
     function tabSlow() {
-        const rows = slowRows();
-        const c = {}; let val = 0, ex = 0;
-        for (const r of rows) { c[r.cat] = (c[r.cat] || 0) + 1; val += r.val; ex += r.exVal; }
+        // tile counts cover every category, so a tile still shows its number while another one is the filter
         const k = S.slowCat;
+        S.slowCat = "all";
+        let allRows;
+        try { allRows = slowRows(); } finally { S.slowCat = k; }
+        const c = {}; let val = 0, ex = 0;
+        for (const r of allRows) c[r.cat] = (c[r.cat] || 0) + 1;
+        const rows = k === "all" ? allRows : allRows.filter(function (r) { return r.cat === k; });
+        for (const r of rows) { val += r.val; ex += r.exVal; }
         const controls = '<span style="font-size:12px;color:#555;">Dead after <input type="number" min="1" max="36" value="' + S.slowMonths + '" onchange="PROC.set(\'slowMonths\',parseFloat(this.value)||6)" style="width:52px;padding:4px 6px;border:1px solid #c5cae9;border-radius:6px;"'
             + H("Dead after", "An item in stock with no usage for this many months counts as dead.") + "> months</span>"
             + chip(k === "all", "set('slowCat','all')", "All") + chip(k === "DEAD", "set('slowCat','DEAD')", "Dead") + chip(k === "SLOW", "set('slowCat','SLOW')", "Slow") + chip(k === "OVER MAX", "set('slowCat','OVER MAX')", "Over Max");
         const first = (globalSortedMonths && globalSortedMonths[0]) || "";
         return shell("Slow & Dead Stock", rows.length.toLocaleString() + " items", controls,
             tiles([
-                { l: "Dead", v: (c.DEAD || 0).toLocaleString(), c: "#c62828" },
-                { l: "Slow", v: (c.SLOW || 0).toLocaleString(), c: "#e65100" },
-                { l: "Over Max", v: (c["OVER MAX"] || 0).toLocaleString(), c: "#6a1b9a" },
+                { l: "Dead", v: (c.DEAD || 0).toLocaleString(), c: "#c62828", call: "set('slowCat','DEAD')", off: "set('slowCat','all')", on: k === "DEAD" },
+                { l: "Slow", v: (c.SLOW || 0).toLocaleString(), c: "#e65100", call: "set('slowCat','SLOW')", off: "set('slowCat','all')", on: k === "SLOW" },
+                { l: "Over Max", v: (c["OVER MAX"] || 0).toLocaleString(), c: "#6a1b9a", call: "set('slowCat','OVER MAX')", off: "set('slowCat','all')", on: k === "OVER MAX" },
                 { l: "Stock value", v: money(val), h: "Value at unit cost of the stock in these rows." },
                 { l: "Excess value", v: money(ex), c: "#c62828", h: "Value at unit cost of the excess quantity." },
             ]) + ((D && D.cost) ? "" : note("<strong>Unit costs not loaded</strong> — values show as a dash.", true))
@@ -1489,12 +1532,13 @@ const PROC = (function () {
         cols.push({ k: "gain", t: "Gain vs Current", n: 1, h: "How many points better the best method is than the method selected at the top (" + label[curM] + ").", f: function (r) { return r.gain > 0.5 ? '<strong style="color:#2e7d32;">+' + r.gain.toFixed(0) + " pts</strong>" : "-"; }, csv: function (r) { return r.gain.toFixed(0); } });
         const tl = A.methods.map(function (m) {
             const a = totAct > 0 ? Math.max(0, 1 - tot[m] / totAct) * 100 : 0;
-            return { l: label[m] + (m === curM ? " (selected)" : ""), v: a.toFixed(0) + "%", c: m === bestAll ? "#2e7d32" : "#1a237e", h: "Accuracy of this method across every item shown, weighted by volume." + (m === bestAll ? " Best overall." : "") };
+            return { l: label[m] + (m === curM ? " (selected)" : ""), v: a.toFixed(0) + "%", c: m === bestAll ? "#2e7d32" : "#1a237e", h: "Accuracy of this method across every item shown, weighted by volume." + (m === bestAll ? " Best overall." : "") + " As a filter it lists the items where this method is the best one.", f: function (r) { return r.bestKey === m; } };
         });
+        const shown = tileRows("accuracy", tl, rows);
         const tested = A.tests.map(function (m) { return m.slice(5) + "/" + m.slice(0, 4); }).join(", ");
-        return shell("Forecast Accuracy", rows.length.toLocaleString() + " items · tested on " + tested, "",
-            tiles(tl) + note("For each tested month, every method was given only the months before it and asked to predict that month; the prediction is compared with what was actually used. Tested months: <strong>" + tested + "</strong>. Accuracy = 100% − total miss ÷ actual usage. Items with no usage in the tested months are left out.")
-            + table("accuracy", cols, rows, { k: "act", d: -1 }));
+        return shell("Forecast Accuracy", shown.length.toLocaleString() + " items · tested on " + tested, "",
+            tiles(tl, "accuracy") + note("For each tested month, every method was given only the months before it and asked to predict that month; the prediction is compared with what was actually used. Tested months: <strong>" + tested + "</strong>. Accuracy = 100% − total miss ÷ actual usage. Items with no usage in the tested months are left out.")
+            + table("accuracy", cols, shown, { k: "act", d: -1 }));
     }
 
     // ---------- tables always fit the panel (no sideways scrolling) ----------
@@ -1647,6 +1691,6 @@ const PROC = (function () {
         openPO: openPO, clearPO: clearPO, leaveFocus: leaveFocus,
         syncPoButton: syncPoButton, poButton: poButton, poTick: poTick, poRowClick: poRowClick, poAll: poAll, poQty: poQty,
         poAddOpen: poAddOpen, poAddClose: poAddClose, poAdd: poAdd, poRemove: poRemove, poExit: poExit,
-        poC: poC, poClose: poClose, poSetBranch: poSetBranch, poApproved: poApproved, poSend: poSend, _po: PO, _wiiseCreatePO: wiiseCreatePO,
+        tile: tile, poC: poC, poClose: poClose, poSetBranch: poSetBranch, poApproved: poApproved, poSend: poSend, _po: PO, _wiiseCreatePO: wiiseCreatePO,
         _state: S, _data: function () { return D; } };
 })();
