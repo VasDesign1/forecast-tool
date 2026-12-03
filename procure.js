@@ -100,6 +100,12 @@ const PROC = (function () {
         return known ? '<a href="#" onclick="showItemDetail(\'' + escAttr(String(item).replace(/\\/g, "\\\\").replace(/'/g, "\\'")) + '\');return false;" style="color:#1a237e;font-weight:600;text-decoration:none;white-space:nowrap;">' + esc(item) + "</a>"
             : '<span style="font-weight:600;white-space:nowrap;">' + esc(item) + "</span>";
     }
+    // Small arrow that opens a purchase order in Wiise (same look as the sales tool).
+    function wiiseLink(no) {
+        if (!no || /^PO-DEMO-/.test(no)) return "";
+        const url = "https://businesscentral.dynamics.com/" + BC_CONFIG.tenantId + "/" + BC_CONFIG.environment + "?page=50&filter=" + encodeURIComponent("'No.' IS '" + no + "'");
+        return ' <a href="' + escAttr(url) + '" target="_blank" rel="noopener" title="Open ' + escAttr(no) + ' in Wiise" onclick="event.stopPropagation()" style="text-decoration:none;font-size:11px;opacity:0.7;">&#8599;</a>';
+    }
     function descCell(t) { return '<span class="proc-desc" title="' + escAttr(t || "") + '">' + esc(t || "") + "</span>"; }
 
     // ---------- lead times ----------
@@ -224,7 +230,7 @@ const PROC = (function () {
         return '<span style="color:#888;">in ' + (-r.late) + " d</span>";
     }
     const PO_COLS = [
-        { k: "doc", t: "PO No.", h: "The purchase order number in Wiise." },
+        { k: "doc", t: "PO No.", h: "The purchase order number in Wiise. The small arrow opens the order in Wiise.", f: function (r) { return '<span style="white-space:nowrap;">' + esc(r.doc) + wiiseLink(r.doc) + "</span>"; }, csv: function (r) { return r.doc; } },
         { k: "vl", t: "Vendor", h: "Who the order was placed with.", f: function (r) { return '<a href="#" onclick="PROC.openVendor(\'' + escAttr(r.vendor) + '\');return false;" style="color:#1a237e;text-decoration:none;">' + esc(r.vl) + "</a>"; } },
         { k: "od", t: "Ordered", h: "The date on the purchase order.", f: function (r) { return dmy(r.od); } },
         { k: "item", t: "Item", h: "Item code. Click to open the item window.", f: function (r) { return itemLink(r.item); } },
@@ -304,7 +310,7 @@ const PROC = (function () {
         { k: "desc", t: "Description", f: function (r) { return descCell(r.desc); } },
         { k: "orderIn", t: "Order By", n: 1, h: "The latest day to place the order so stock arrives before it drops to the Min level (or to zero when no Min is set). Stock position less the lead time.",
             f: function (r) {
-                if (PO.on && PO.done[r.item]) return badge("ON " + PO.done[r.item].no, "#2e7d32");
+                if (PO.on && PO.done[r.item]) return '<span style="white-space:nowrap;">' + badge("ON " + PO.done[r.item].no, "#2e7d32") + wiiseLink(PO.done[r.item].no) + "</span>";
                 if (r.extra) return badge("ADDED", "#455a64");
                 return r.orderIn <= 0 ? badge("ORDER NOW", "#c62828") : badge(dmy(addDays(TODAY, r.orderIn)), r.orderIn <= 7 ? "#e65100" : "#1565c0");
             },
@@ -345,7 +351,28 @@ const PROC = (function () {
     // then "prepare it in Wiise?") and only then writes the order into Wiise:
     // one purchase order per vendor, branch from the Location filter, Assigned User
     // ID PURCHASING, posting date today, left Open (never released or sent).
-    const PO_ASSIGNED = "PURCHASING";
+    const PO_ASSIGNED = "PURCHASING";   // used only when the signed-in person has no Wiise user ID we can find
+    // Assigned User ID = the Wiise user of whoever is signed in. Wiise's user list
+    // gives the exact ID for a sign-in email (coreyb@ is "COREY BELL"); if that list
+    // cannot be read, the name before the @ is tried; PURCHASING is the last resort.
+    let _poWho = null;
+    async function poAssignedUser() {
+        if (_poWho) return _poWho;
+        let mail = "";
+        try { mail = String((bcMsalInstance.getAllAccounts()[0] || {}).username || "").toLowerCase(); } catch (e) {}
+        if (!mail) return isLocal() ? (_poWho = { id: "DEMO USER", src: "demo" }) : { id: PO_ASSIGNED, src: "fallback" };
+        const short = mail.split("@")[0].toUpperCase();
+        try {
+            const r = await fetch(BC_API_BASE + "/api/microsoft/automation/v2.0/companies(" + (await bcGetCompanyId()) + ")/users?$top=500",
+                { headers: { Authorization: "Bearer " + (await bcGetToken()), Accept: "application/json" } });
+            if (r.ok) {
+                const mine = ((await r.json()).value || []).filter(function (u) { return u.state === "Enabled" && String(u.contactEmail || "").toLowerCase() === mail; });
+                const best = mine.find(function (u) { return String(u.userName).toUpperCase() === short; }) || mine[0];
+                if (best && best.userName) return (_poWho = { id: String(best.userName).toUpperCase(), src: "wiise" });
+            }
+        } catch (e) { console.warn("Wiise user list not readable:", e.message || e); }
+        return (_poWho = { id: short, src: "email" });
+    }
     const PO = { on: false, sel: {}, qty: {}, extra: [], adding: false, addErr: "", dlg: null, busy: false, done: poLoadDone(), _rows: [] };
     function poLoadDone() {
         try { const j = JSON.parse(localStorage.getItem("forecastProcPoDone") || "null"); if (j && j.d === isoToday() && j.m) return j.m; } catch (e) {}
@@ -608,7 +635,7 @@ const PROC = (function () {
             h = head("Prepare in Wiise?")
                 + '<div style="font-size:14px;color:#222;font-weight:600;">Do you want to prepare the PO in Wiise?</div>'
                 + '<div style="font-size:12.5px;color:#444;margin-top:8px;line-height:1.6;">' + d.groups.map(function (g) { return "• " + esc(vlabel(g.vendor)) + " — " + g.lines.length + (g.lines.length === 1 ? " line" : " lines"); }).join("<br>")
-                + "<br>Branch <strong>" + esc(locShort(d.branch)) + "</strong> · Assigned User ID <strong>" + PO_ASSIGNED + "</strong> · Posting date <strong>" + today + "</strong>"
+                + "<br>Branch <strong>" + esc(locShort(d.branch)) + "</strong> · Assigned User ID <strong>" + (d.who ? esc(d.who.id) + "</strong>" + (d.who.src === "fallback" ? " (your Wiise user was not found)" : " (you)") : "&hellip;</strong>") + " · Posting date <strong>" + today + "</strong>"
                 + "<br>The order is created <strong>Open</strong> in Wiise. It is not released and nothing is sent to the vendor.</div>"
                 + '<div style="margin-top:16px;display:flex;justify-content:flex-end;gap:8px;">' + btn("No", "poClose()", false, "poDlgNo") + btn("Yes", "poSend()", true, "poDlgYes") + "</div>";
         } else if (d.step === "working") {
@@ -617,21 +644,27 @@ const PROC = (function () {
         } else if (d.step === "result") {
             h = head("Purchase orders in Wiise") + d.results.map(function (r) {
                 if (r.error) return '<div style="margin-top:8px;padding:9px 12px;border-radius:6px;background:#ffebee;border:1px solid #ef9a9a;color:#b71c1c;font-size:13px;"><strong>' + esc(vlabel(r.vendor)) + " — not created.</strong><br>" + esc(r.error) + "</div>";
-                return '<div style="margin-top:8px;padding:9px 12px;border-radius:6px;background:#e8f5e9;border:1px solid #a5d6a7;color:#1b5e20;font-size:13px;"><strong>' + esc(r.number) + "</strong> created for " + esc(vlabel(r.vendor)) + " — " + r.ok.length + (r.ok.length === 1 ? " line" : " lines") + (r.demo ? " (demo only, nothing sent to Wiise)" : "")
+                return '<div style="margin-top:8px;padding:9px 12px;border-radius:6px;background:#e8f5e9;border:1px solid #a5d6a7;color:#1b5e20;font-size:13px;"><strong>' + esc(r.number) + "</strong>" + wiiseLink(r.number).replace("font-size:11px;opacity:0.7;", "font-size:15px;font-weight:700;") + " created for " + esc(vlabel(r.vendor)) + " — " + r.ok.length + (r.ok.length === 1 ? " line" : " lines") + (r.demo ? " (demo only, nothing sent to Wiise)" : "")
+                    + (r.assigned ? " · assigned to <strong>" + esc(r.assigned) + "</strong>" : "") + (r.assignNote ? '<div style="margin-top:6px;color:#8d6e00;">' + esc(r.assignNote) + "</div>" : "")
                     + (r.failed.length ? '<div style="margin-top:6px;color:#b71c1c;"><strong>Not added:</strong> ' + r.failed.map(function (f) { return esc(f.item) + " (" + esc(f.why) + ")"; }).join("; ") + "</div>" : "") + "</div>";
             }).join("")
-                + '<div style="margin-top:10px;font-size:12.5px;color:#555;">Open the order in Wiise to check it, then release it there. The lines are now marked on the Buy List; the rest are still free for another purchase order.</div>'
+                + '<div style="margin-top:10px;font-size:12.5px;color:#555;">The arrow next to the number opens the order in Wiise. Check it there, then release it. The lines are now marked on the Buy List; the rest are still free for another purchase order.</div>'
                 + '<div style="margin-top:16px;text-align:right;">' + btn("Close", "poClose()", true, "poDlgOk") + "</div>";
         }
         ov.innerHTML = '<div style="background:white;border-radius:12px;padding:22px 26px;width:min(760px,94vw);max-height:90vh;overflow-y:auto;box-shadow:0 12px 40px rgba(0,0,0,0.35);">' + h + "</div>";
     }
     function poSetBranch(v) { if (PO.dlg) { PO.dlg.branch = v; PO.dlg.err = ""; } }
-    function poApproved() {
+    async function poApproved() {
         const d = PO.dlg;
         if (!d || d.step !== "approve") return;
         if (!d.branch) { d.err = "Choose the branch this order is delivered to."; return poDrawDialog(); }
         d.step = "wiise";
+        d.who = _poWho;
         poDrawDialog();
+        if (!d.who) {   // look the Wiise user up once, then show it in the prompt
+            const who = await poAssignedUser();
+            if (PO.dlg === d && d.step === "wiise") { d.who = who; poDrawDialog(); }
+        }
     }
     function poErrText(status, body) {
         let m = "";
@@ -646,11 +679,12 @@ const PROC = (function () {
             await new Promise(function (r) { setTimeout(r, 300); });
             const failed = lines.filter(function (l) { return /FAIL/i.test(l.item); }).map(function (l) { return { item: l.item, why: "demo failure" }; });
             if (/^FAILV/.test(vendorNo)) throw new Error("demo vendor failure");
-            return { number: "PO-DEMO-" + String(Date.now()).slice(-4), ok: lines.filter(function (l) { return !/FAIL/i.test(l.item); }), failed: failed, demo: true };
+            return { number: "PO-DEMO-" + String(Date.now()).slice(-4), ok: lines.filter(function (l) { return !/FAIL/i.test(l.item); }), failed: failed, demo: true, assigned: (await poAssignedUser()).id, assignNote: "" };
         }
         const hdr = async function () { return { Authorization: "Bearer " + (await bcGetToken()), Accept: "application/json", "Content-Type": "application/json" }; };
         const base = BC_API_URL + "/companies(" + (await bcGetCompanyId()) + ")";
         const today = isoToday();
+        let assigned = (await poAssignedUser()).id, assignNote = "";
         say("Creating the order for " + vlabel(vendorNo) + "…");
         let r = await fetch(base + "/purchaseOrders", { method: "POST", headers: await hdr(), body: JSON.stringify({ vendorNumber: vendorNo, orderDate: today, postingDate: today }) });
         let t = await r.text();
@@ -659,11 +693,16 @@ const PROC = (function () {
         const drop = async function () { try { const d = await fetch(base + "/purchaseOrders(" + po.id + ")", { method: "DELETE", headers: await hdr() }); return d.ok; } catch (e) { return false; } };
         try {
             const pdUrl = BC_ODATA_URL + "/Company('" + encodeURIComponent(BC_CONFIG.companyName) + "')/purchaseDocuments(" + po.id + ")";
-            r = await fetch(pdUrl, { method: "PATCH", headers: Object.assign({ "If-Match": "*" }, await hdr()), body: JSON.stringify({ locationCode: branch, assignedUserId: PO_ASSIGNED }) });
+            r = await fetch(pdUrl, { method: "PATCH", headers: Object.assign({ "If-Match": "*" }, await hdr()), body: JSON.stringify({ locationCode: branch, assignedUserId: assigned }) });
+            if (!r.ok && assigned !== PO_ASSIGNED) {   // Wiise does not know that user ID: PURCHASING instead (same record, safe to repeat)
+                assignNote = "Wiise did not accept " + assigned + " as Assigned User ID, so " + PO_ASSIGNED + " was used.";
+                assigned = PO_ASSIGNED;
+                r = await fetch(pdUrl, { method: "PATCH", headers: Object.assign({ "If-Match": "*" }, await hdr()), body: JSON.stringify({ locationCode: branch, assignedUserId: assigned }) });
+            }
             if (!r.ok) throw new Error("Branch / Assigned User ID could not be set: " + poErrText(r.status, await r.text()));
             r = await fetch(pdUrl, { headers: await hdr() });
             const pd = r.ok ? await r.json() : {};
-            if (pd.locationCode !== branch || pd.assignedUserId !== PO_ASSIGNED) throw new Error("Wiise did not keep the branch (" + (pd.locationCode || "blank") + ") or Assigned User ID (" + (pd.assignedUserId || "blank") + ").");
+            if (pd.locationCode !== branch || String(pd.assignedUserId || "").toUpperCase() !== assigned) throw new Error("Wiise did not keep the branch (" + (pd.locationCode || "blank") + ") or Assigned User ID (" + (pd.assignedUserId || "blank") + ").");
         } catch (e) {
             const gone = await drop();
             throw new Error((e.message || String(e)) + (gone ? " The empty order " + po.number + " was removed again." : " The empty order " + po.number + " is still in Wiise; please delete it there."));
@@ -681,7 +720,7 @@ const PROC = (function () {
             const gone = await drop();
             throw new Error("No line could be added (" + (failed[0] ? failed[0].item + ": " + failed[0].why : "unknown reason") + ")." + (gone ? " The empty order " + po.number + " was removed again." : " The empty order " + po.number + " is still in Wiise; please delete it there."));
         }
-        return { number: po.number, ok: ok, failed: failed };
+        return { number: po.number, ok: ok, failed: failed, assigned: assigned, assignNote: assignNote };
     }
     async function poSend() {
         const d = PO.dlg;
