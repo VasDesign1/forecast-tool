@@ -159,7 +159,9 @@ const PROC = (function () {
         return "";
     }
     // cols: { k, t, n (numeric), f(row) → html, v(row) → sort value, h help, csv(row) }
-    function table(id, cols, rows, defSort, hl) {
+    //         th (ready-made header html, not sortable), noexport (left out of the Excel file)
+    // rowAttr(row) → extra attributes for the <tr> (used by the Buy List order mode)
+    function table(id, cols, rows, defSort, hl, rowAttr) {
         const st = S.sort[id] || (S.sort[id] = defSort || { k: cols[0].k, d: 1 });
         const col = cols.find(function (c) { return c.k === st.k; }) || cols[0];
         const val = function (r) { const x = col.v ? col.v(r) : r[col.k]; return x == null ? (col.n ? -Infinity : "") : x; };
@@ -172,6 +174,7 @@ const PROC = (function () {
         const lim = viewBase() * (S.pages[id] || 1);
         let h = '<div class="table-scroll proc-fit"><table><thead><tr>';
         for (const c of cols) {
+            if (c.th) { h += '<th style="text-align:center;"' + (c.h ? H(c.t || "Select", c.h) : "") + ">" + c.th + "</th>"; continue; }
             const cls = "sortable" + (st.k === c.k ? (st.d > 0 ? " sorted-asc" : " sorted-desc") : "");
             h += '<th class="' + cls + '" style="' + (c.n ? "text-align:right;" : "") + '" onclick="PROC.sortBy(\'' + id + "','" + c.k + "'," + (c.n ? 1 : 0) + ')"'
                 + (c.h ? H(c.t, c.h) : "") + ">" + esc(c.t) + "</th>";
@@ -180,7 +183,7 @@ const PROC = (function () {
         const n = Math.min(rows.length, lim);
         for (let i = 0; i < n; i++) {
             const r = rows[i];
-            h += (hl && hl(r)) ? '<tr style="background:#fff8e1;box-shadow:inset 3px 0 0 #f9a825;">' : "<tr>";
+            h += rowAttr ? "<tr" + rowAttr(r) + ">" : (hl && hl(r)) ? '<tr style="background:#fff8e1;box-shadow:inset 3px 0 0 #f9a825;">' : "<tr>";
             for (const c of cols) {
                 const raw = c.f ? c.f(r) : (c.n ? qty(r[c.k]) : esc(r[c.k] == null ? "" : r[c.k]));
                 h += "<td" + (c.n ? ' style="text-align:right;"' : "") + ">" + raw + "</td>";
@@ -300,8 +303,12 @@ const PROC = (function () {
         { k: "item", t: "Item", f: function (r) { return itemLink(r.item); } },
         { k: "desc", t: "Description", f: function (r) { return descCell(r.desc); } },
         { k: "orderIn", t: "Order By", n: 1, h: "The latest day to place the order so stock arrives before it drops to the Min level (or to zero when no Min is set). Stock position less the lead time.",
-            f: function (r) { return r.orderIn <= 0 ? badge("ORDER NOW", "#c62828") : badge(dmy(addDays(TODAY, r.orderIn)), r.orderIn <= 7 ? "#e65100" : "#1565c0"); },
-            csv: function (r) { return r.orderIn <= 0 ? "Now" : dmy(addDays(TODAY, r.orderIn)); } },
+            f: function (r) {
+                if (PO.on && PO.done[r.item]) return badge("ON " + PO.done[r.item].no, "#2e7d32");
+                if (r.extra) return badge("ADDED", "#455a64");
+                return r.orderIn <= 0 ? badge("ORDER NOW", "#c62828") : badge(dmy(addDays(TODAY, r.orderIn)), r.orderIn <= 7 ? "#e65100" : "#1565c0");
+            },
+            csv: function (r) { return r.extra ? "Added" : r.orderIn <= 0 ? "Now" : dmy(addDays(TODAY, r.orderIn)); } },
         { k: "buy", t: "Order Qty", n: 1, h: "Suggested quantity: what the Forecast Period needs after stock, sales orders and purchase orders, and at least enough to reach the Min. Rounded up to the order multiple.", f: function (r) { return "<strong>" + qty(r.buy) + "</strong>"; } },
         { k: "mult", t: "Multiple", n: 1, h: "Order multiple from the stockkeeping unit in Wiise: the item is bought in lots of this size, and the Order Qty is rounded up to it. Blank when the item has no multiple.", f: function (r) { return r.mult ? qty(r.mult) : ""; } },
         { k: "inv", t: "On Hand", n: 1, h: "Stock on hand for the selected branches." },
@@ -327,8 +334,377 @@ const PROC = (function () {
                 { l: "Order now", v: now.toLocaleString(), c: now ? "#c62828" : "#2e7d32", h: "Items already at or past their order-by date." },
                 { l: "Vendors", v: Object.keys(vs).length.toLocaleString(), h: "Vendors these items come from." },
                 { l: "Est. value", v: money(val), h: "Suggested quantities at unit cost. Items without a cost count as zero." },
-            ]) + note("An item is listed when its stock position (on hand − sales orders + purchase orders) will reach the Min before a new order could arrive. Lead time: typed in on the Vendors tab, else measured from past receipts, else " + DEFAULT_LEAD + " days. Export to Excel gives a PO-ready list by vendor.")
-            + table("buy", BUY_COLS, rows, { k: "orderIn", d: 1 }));
+            ]) + (PO.on ? poBody(rows)
+                : note("An item is listed when its stock position (on hand − sales orders + purchase orders) will reach the Min before a new order could arrive. Lead time: typed in on the Vendors tab, else measured from past receipts, else " + DEFAULT_LEAD + " days. Export to Excel gives a PO-ready list by vendor. <strong>Prepare PO</strong> (top right) turns this list into a purchase order.")
+                    + table("buy", BUY_COLS, rows, { k: "orderIn", d: 1 })));
+    }
+
+    // ---------- 2b. Buy List → purchase order in Wiise ----------
+    // "Prepare PO" turns the list into an order form: tick lines, change quantities,
+    // add other items of the filtered vendor. "Approve PO" asks twice (quantities,
+    // then "prepare it in Wiise?") and only then writes the order into Wiise:
+    // one purchase order per vendor, branch from the Location filter, Assigned User
+    // ID PURCHASING, posting date today, left Open (never released or sent).
+    const PO_ASSIGNED = "PURCHASING";
+    const PO = { on: false, sel: {}, qty: {}, extra: [], adding: false, addErr: "", dlg: null, busy: false, done: poLoadDone(), _rows: [] };
+    function poLoadDone() {
+        try { const j = JSON.parse(localStorage.getItem("forecastProcPoDone") || "null"); if (j && j.d === isoToday() && j.m) return j.m; } catch (e) {}
+        return {};
+    }
+    function poSaveDone() { try { localStorage.setItem("forecastProcPoDone", JSON.stringify({ d: isoToday(), m: PO.done })); } catch (e) {} }
+    function poQtyOf(r) { const q = PO.qty[r.item]; return q == null ? r.buy : q; }
+    function poIsSel(r) { return !!PO.sel[r.item] && !PO.done[r.item]; }
+    // A line the user added with "+": same shape as a Buy List line.
+    function poExtraRow(e, all) {
+        const pr = all[e.item];
+        const od = (typeof getScopedOrderData === "function" && getScopedOrderData(e.item)) || {};
+        const mm = (typeof getSkuMinMax === "function" && getSkuMinMax(e.item)) || null;
+        const monthly = pr ? (pr.monthlyAvg || 0) * (1 + increasePct() / 100) : 0;
+        const inv = pr ? pr.availInv : (od.availInv || 0), so = pr ? pr.salesQty : (od.salesQty || 0), po = pr ? pr.purchQty : (od.purchQty || 0);
+        const ld = leadDays(e.vendor, e.item);
+        const q = PO.qty[e.item] || 0;
+        return { item: e.item, desc: desc(e.item), vendor: e.vendor, vl: vlabel(e.vendor), inv: inv, so: so, po: po,
+            min: mm ? mm.min : null, max: mm ? mm.max : null, monthly: monthly, cover: monthly > 0 ? (inv - so + po) / monthly : null,
+            lead: ld.d, leadSrc: ld.src, orderIn: -1, buy: q, mult: mm && mm.mult > 1 ? mm.mult : 0, unit: cost(e.item), val: q * cost(e.item), extra: true };
+    }
+    function poRowStyle(r) {
+        if (PO.done[r.item]) return "opacity:0.55;";
+        return "cursor:pointer;" + (PO.sel[r.item] ? "background:#e8f5e9;box-shadow:inset 3px 0 0 #2e7d32;" : "");
+    }
+    function poCols() {
+        const cols = BUY_COLS.slice();
+        const i = cols.findIndex(function (c) { return c.k === "buy"; });
+        cols[i] = Object.assign({}, cols[i], {
+            h: "Type the quantity to order for this line. It starts on the suggested quantity.",
+            f: function (r) {
+                if (PO.done[r.item]) return "<strong>" + qty(PO.done[r.item].q) + "</strong>";
+                return '<input type="number" min="0" step="1" value="' + poQtyOf(r) + '" data-po-qty="' + escAttr(r.item) + '"'
+                    + ' oninput="PROC.poQty(this.dataset.poQty,this.value)" onclick="event.stopPropagation()"'
+                    + ' style="width:84px;padding:3px 6px;text-align:right;font-weight:700;border:1px solid #9fa8da;border-radius:5px;font-size:12px;">';
+            },
+            csv: function (r) { return PO.done[r.item] ? PO.done[r.item].q : poQtyOf(r); },
+        });
+        cols.unshift({ k: "_sel", t: "", noexport: true, h: "Tick the lines that go on this purchase order. The box in the heading ticks or clears every line.",
+            th: '<input type="checkbox" id="poAll" onclick="PROC.poAll(this.checked)" style="width:15px;height:15px;cursor:pointer;">',
+            f: function (r) {
+                if (PO.done[r.item]) return '<span style="color:#2e7d32;font-weight:700;">&#10003;</span>';
+                return '<input type="checkbox" data-po-tick="' + escAttr(r.item) + '"' + (PO.sel[r.item] ? " checked" : "")
+                    + ' onclick="event.stopPropagation();PROC.poTick(this.dataset.poTick,this.checked)" style="width:15px;height:15px;cursor:pointer;">'
+                    + (r.extra ? ' <a href="#" title="Remove this added line" onclick="event.stopPropagation();PROC.poRemove(\'' + escAttr(String(r.item).replace(/\\/g, "\\\\").replace(/'/g, "\\'")) + '\');return false;" style="color:#c62828;text-decoration:none;font-weight:700;">&times;</a>' : "");
+            } });
+        return cols;
+    }
+    function poBody(rows) {
+        // lines added with "+" join the list (unless the Buy List already shows them)
+        const have = {};
+        for (const r of rows) have[r.item] = 1;
+        if (PO.extra.length) {
+            const all = {};
+            for (const r of plannerAllRows()) all[r.itemNo] = r;
+            for (const e of PO.extra) if (!have[e.item] && itemVendorShown(e)) { rows.push(poExtraRow(e, all)); have[e.item] = 1; }
+        }
+        PO._rows = rows;
+        const one = selectedVendor ? vlabel(selectedVendor) : "";
+        let add;
+        if (!selectedVendor) {
+            add = '<span style="color:#888;">To add an item that is not in this list, first pick one vendor in the Vendor filter.</span>';
+        } else if (!PO.adding) {
+            add = '<button type="button" onclick="PROC.poAddOpen()" style="padding:6px 14px;border-radius:6px;border:1px solid #1a237e;background:white;color:#1a237e;font-weight:700;cursor:pointer;font-size:13px;"'
+                + H("Add item", "Adds another item of " + esc(one) + " that is not in the list. Type the item number and a quantity; you can add as many as you need.") + ">+ Add item</button>"
+                + ' <span style="color:#888;">for ' + esc(one) + "</span>";
+        } else {
+            add = '<span style="font-weight:600;color:#1a237e;">Add item for ' + esc(one) + ':</span> '
+                + '<input id="poAddItem" list="poAddList" placeholder="Item no." autocomplete="off" onkeydown="if(event.key===\'Enter\')PROC.poAdd()" style="width:170px;padding:5px 8px;border:1px solid #9fa8da;border-radius:5px;font-size:12.5px;">'
+                + '<datalist id="poAddList">' + poVendorItems(selectedVendor, have) + "</datalist> "
+                + '<input id="poAddQty" type="number" min="1" step="1" placeholder="Qty" onkeydown="if(event.key===\'Enter\')PROC.poAdd()" style="width:90px;padding:5px 8px;border:1px solid #9fa8da;border-radius:5px;font-size:12.5px;text-align:right;"> '
+                + '<button type="button" onclick="PROC.poAdd()" style="padding:5px 14px;border-radius:6px;border:1px solid #1a237e;background:#1a237e;color:white;font-weight:700;cursor:pointer;font-size:12.5px;">Add</button> '
+                + '<button type="button" onclick="PROC.poAddClose()" style="padding:5px 12px;border-radius:6px;border:1px solid #bbb;background:white;color:#555;cursor:pointer;font-size:12.5px;">Done adding</button>'
+                + (PO.addErr ? ' <span style="color:#c62828;font-weight:600;">' + esc(PO.addErr) + "</span>" : "");
+        }
+        return '<div style="margin:8px 18px;padding:9px 12px;border-radius:6px;background:#e8f5e9;border:1px solid #a5d6a7;color:#1b5e20;font-size:12.5px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;">'
+            + "<span><strong>Preparing a purchase order.</strong> Tick the lines to order (click anywhere on a line) and change the quantities. Then press <strong>Approve PO</strong>, top right.</span>"
+            + '<span id="poSummary" style="font-weight:700;"></span>'
+            + '<button type="button" onclick="PROC.poExit()" style="margin-left:auto;padding:5px 12px;border-radius:6px;border:1px solid #2e7d32;background:white;color:#2e7d32;cursor:pointer;font-size:12px;"'
+            + H("Stop preparing", "Leaves the order form and puts the Buy List back to normal. Nothing is sent to Wiise. Lines already put on a purchase order today stay marked.") + ">Stop preparing</button></div>"
+            + table("buy", poCols(), rows, { k: "orderIn", d: 1 }, null, function (r) {
+                return ' data-po-row="' + escAttr(r.item) + '" style="' + poRowStyle(r) + '"' + (PO.done[r.item] ? "" : ' onclick="PROC.poRowClick(event,this.dataset.poRow)"');
+            })
+            + '<div style="padding:10px 18px 14px;font-size:12.5px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' + add + "</div>";
+    }
+    function itemVendorShown(e) { return !selectedVendor || e.vendor === selectedVendor; }
+    function poVendorItems(v, have) {
+        let h = "", n = 0;
+        for (const item in vendorMapping) {
+            if (have[item] || (vendorMapping[item] || []).indexOf(v) === -1) continue;
+            h += '<option value="' + escAttr(item) + '">' + esc(desc(item)) + "</option>";
+            if (++n >= 3000) break;
+        }
+        return h;
+    }
+    // Totals of the ticked lines, written straight into the page (no redraw, so a
+    // quantity box keeps the cursor while typing).
+    function poSelected() {
+        const out = [];
+        for (const r of PO._rows) if (poIsSel(r)) { const q = Math.round(poQtyOf(r) * 1000) / 1000; out.push({ item: r.item, desc: r.desc, vendor: r.vendor, q: q, mult: r.mult, unit: r.unit }); }
+        return out;
+    }
+    function poSync() {
+        const el = document.getElementById("poSummary");
+        const sel = poSelected();
+        let q = 0, v = 0;
+        for (const l of sel) { q += l.q || 0; v += (l.q || 0) * (l.unit || 0); }
+        if (el) el.textContent = sel.length ? "Ticked: " + sel.length + (sel.length === 1 ? " line · " : " lines · ") + qty(q) + " units · about " + money(v) : "Nothing ticked yet";
+        const all = document.getElementById("poAll");
+        if (all) { const open = PO._rows.filter(function (r) { return !PO.done[r.item]; }); all.checked = open.length > 0 && open.every(function (r) { return PO.sel[r.item]; }); }
+        syncPoButton();
+    }
+    function poPaint(item) {
+        const host = document.getElementById("wsProcureHost");
+        if (!host) return;
+        host.querySelectorAll("tr[data-po-row]").forEach(function (tr) {
+            if (item != null && tr.dataset.poRow !== String(item)) return;
+            const r = { item: tr.dataset.poRow };
+            tr.setAttribute("style", poRowStyle(r));
+            const cb = tr.querySelector("input[data-po-tick]");
+            if (cb) cb.checked = !!PO.sel[r.item];
+        });
+    }
+    function poTick(item, on) { if (PO.done[item]) return; if (on) PO.sel[item] = true; else delete PO.sel[item]; poPaint(item); poSync(); }
+    function poRowClick(ev, item) {
+        const t = ev && ev.target;
+        if (t && t.closest && t.closest("input,a,button,select")) return;
+        poTick(item, !PO.sel[item]);
+    }
+    function poAll(on) {
+        for (const r of PO._rows) { if (PO.done[r.item]) continue; if (on) PO.sel[r.item] = true; else delete PO.sel[r.item]; }
+        poPaint(null); poSync();
+    }
+    function poQty(item, v) {
+        const n = parseFloat(v);
+        PO.qty[item] = (isFinite(n) && n > 0) ? n : 0;
+        if (PO.qty[item] > 0 && !PO.sel[item] && !PO.done[item]) { PO.sel[item] = true; poPaint(item); }   // typing a quantity ticks the line
+        poSync();
+    }
+    function poAddOpen() { PO.adding = true; PO.addErr = ""; render(); const el = document.getElementById("poAddItem"); if (el && el.focus) el.focus(); }
+    function poAddClose() { PO.adding = false; PO.addErr = ""; render(); }
+    function poFindItem(code) {
+        const want = String(code || "").trim().toLowerCase();
+        if (!want) return null;
+        for (const d of allData) if (String(d.item_no).toLowerCase() === want) return d.item_no;
+        for (const k in orderData) if (String(k).toLowerCase() === want) return k;
+        for (const k in vendorMapping) if (String(k).toLowerCase() === want) return k;
+        return null;
+    }
+    function poAdd() {
+        const iEl = document.getElementById("poAddItem"), qEl = document.getElementById("poAddQty");
+        if (!iEl || !qEl || !selectedVendor) return;
+        const item = poFindItem(iEl.value), q = parseFloat(qEl.value);
+        PO.addErr = "";
+        if (!item) PO.addErr = "“" + iEl.value.trim() + "” is not an item number in the loaded data.";
+        else if (!(q > 0)) PO.addErr = "Enter a quantity above zero.";
+        else if (PO.done[item]) PO.addErr = item + " is already on " + PO.done[item].no + " today.";
+        else if ((vendorMapping[item] || []).length && (vendorMapping[item] || []).indexOf(selectedVendor) === -1) PO.addErr = item + " belongs to " + vlabel(itemVendor(item)) + ", not this vendor.";
+        if (PO.addErr) { render(); const e2 = document.getElementById("poAddItem"); if (e2) { e2.value = iEl.value; if (e2.focus) e2.focus(); } return; }
+        if (!PO._rows.some(function (r) { return r.item === item; }) && !PO.extra.some(function (e) { return e.item === item; })) PO.extra.push({ item: item, vendor: selectedVendor });
+        PO.qty[item] = q; PO.sel[item] = true;
+        render();
+        const again = document.getElementById("poAddItem");
+        if (again && again.focus) again.focus();
+    }
+    function poRemove(item) {
+        PO.extra = PO.extra.filter(function (e) { return e.item !== item; });
+        delete PO.sel[item]; delete PO.qty[item];
+        render();
+    }
+    function poExit() { PO.on = false; PO.adding = false; PO.addErr = ""; PO.sel = {}; PO.qty = {}; PO.extra = []; render(); }
+
+    // The button at the top right of the Buy List: Prepare PO → Approve PO.
+    function syncPoButton() {
+        const b = document.getElementById("wsPreparePoBtn");
+        if (!b) return;
+        const show = wsMode && wsTab === "p_buy" && enabled() && !!D;
+        b.style.display = show ? "" : "none";
+        if (!show) return;
+        b.textContent = PO.on ? "Approve PO" : "Prepare PO";
+        b.style.background = PO.on ? "#2e7d32" : "";
+        b.style.color = PO.on ? "white" : "";
+        b.style.borderColor = PO.on ? "#2e7d32" : "";
+    }
+    function poButton() {
+        if (PO.busy) return;
+        if (!PO.on) { PO.on = true; PO.sel = {}; PO.qty = {}; PO.extra = []; PO.adding = false; S.pages = {}; render(); return; }
+        poApprove();
+    }
+    // Branch for the order: the Location filter when exactly one real branch is chosen.
+    function poBranches() {
+        const set = {};
+        for (const it in (locData && locData.inv) || {}) for (const l in locData.inv[it]) set[l] = 1;
+        return Object.keys(set).filter(function (l) { return l && l !== "DEFAULT"; }).sort();
+    }
+    function poApprove() {
+        const sel = poSelected();
+        const zero = sel.filter(function (l) { return !(l.q > 0); });
+        const noVend = sel.filter(function (l) { return !l.vendor; });
+        if (!sel.length) return poDialog({ step: "msg", title: "Nothing ticked", text: "Tick at least one line before approving the purchase order." });
+        if (zero.length) return poDialog({ step: "msg", title: "Quantity missing", text: "These ticked lines have no quantity: " + zero.map(function (l) { return l.item; }).join(", ") + ". Type a quantity or clear the tick." });
+        if (noVend.length) return poDialog({ step: "msg", title: "No vendor", text: "These items have no vendor in Wiise, so they cannot go on a purchase order: " + noVend.map(function (l) { return l.item; }).join(", ") + "." });
+        const groups = {}, order = [];
+        for (const l of sel) { if (!groups[l.vendor]) { groups[l.vendor] = []; order.push(l.vendor); } groups[l.vendor].push(l); }
+        const L = (typeof replActive === "function" && replActive()) ? [] : locs();
+        const fixed = (L.length === 1 && L[0] !== "DEFAULT") ? L[0] : "";
+        poDialog({ step: "approve", groups: order.map(function (v) { return { vendor: v, lines: groups[v] }; }), branch: fixed, branchFixed: !!fixed, err: "" });
+    }
+    function poDialog(d) { PO.dlg = d; poDrawDialog(); }
+    function poClose() { if (PO.busy) return; PO.dlg = null; poDrawDialog(); }
+    function poDrawDialog() {
+        let ov = document.getElementById("poDlg");
+        const d = PO.dlg;
+        if (!d) { if (ov) ov.style.display = "none"; return; }
+        if (!ov) {
+            ov = document.createElement("div");
+            ov.id = "poDlg";
+            ov.setAttribute("style", "position:fixed;inset:0;z-index:12500;background:rgba(10,12,30,0.55);display:flex;align-items:center;justify-content:center;");
+            document.body.appendChild(ov);
+        }
+        ov.style.display = "flex";
+        const btn = function (label, call, primary, id) {
+            return '<button type="button" id="' + id + '" onclick="PROC.' + call + '" style="padding:8px 20px;border-radius:6px;font-size:13px;font-weight:700;cursor:pointer;'
+                + (primary ? "border:1px solid #1a237e;background:#1a237e;color:white;" : "border:1px solid #bbb;background:white;color:#444;") + '">' + label + "</button>";
+        };
+        const head = function (t) { return '<div style="font-size:18px;font-weight:700;color:#1a237e;margin-bottom:10px;">' + esc(t) + "</div>"; };
+        const today = dmy(isoToday());
+        let h = "";
+        if (d.step === "msg") {
+            h = head(d.title) + '<div style="font-size:13.5px;color:#333;line-height:1.5;">' + esc(d.text) + "</div>"
+                + '<div style="margin-top:18px;text-align:right;">' + btn("OK", "poClose()", true, "poDlgOk") + "</div>";
+        } else if (d.step === "approve") {
+            let nL = 0, tQ = 0, tV = 0, body = "";
+            for (const g of d.groups) {
+                let q = 0, v = 0, rowsH = "";
+                for (const l of g.lines) {
+                    q += l.q; v += l.q * (l.unit || 0);
+                    const off = l.mult > 1 && Math.abs(l.q / l.mult - Math.round(l.q / l.mult)) > 1e-9;
+                    rowsH += '<tr><td style="padding:3px 8px;font-weight:600;white-space:nowrap;">' + esc(l.item) + '</td><td style="padding:3px 8px;">' + esc(l.desc || "") + "</td>"
+                        + '<td style="padding:3px 8px;text-align:right;font-weight:700;">' + qty(l.q) + (off ? ' <span style="color:#e65100;font-weight:600;font-size:11px;">not a lot of ' + qty(l.mult) + "</span>" : "") + "</td>"
+                        + '<td style="padding:3px 8px;text-align:right;color:#555;">' + (l.unit ? money(l.q * l.unit) : "-") + "</td></tr>";
+                }
+                nL += g.lines.length; tQ += q; tV += v;
+                body += '<div style="margin-top:10px;font-weight:700;color:#1a237e;">' + esc(vlabel(g.vendor)) + ' <span style="font-weight:400;color:#666;">· ' + g.lines.length + (g.lines.length === 1 ? " line · " : " lines · ") + qty(q) + " units · about " + money(v) + "</span></div>"
+                    + '<table style="width:100%;border-collapse:collapse;font-size:12.5px;margin-top:4px;"><thead><tr style="color:#888;text-align:left;"><th style="padding:3px 8px;position:static;background:none;color:#888;">Item</th><th style="padding:3px 8px;position:static;background:none;color:#888;">Description</th><th style="padding:3px 8px;text-align:right;position:static;background:none;color:#888;">Order qty</th><th style="padding:3px 8px;text-align:right;position:static;background:none;color:#888;">Est. value</th></tr></thead><tbody>' + rowsH + "</tbody></table>";
+            }
+            let br;
+            if (d.branchFixed) br = "Branch: <strong>" + esc(locShort(d.branch)) + "</strong> (from the Location filter)";
+            else br = 'Branch for delivery: <select id="poBranch" onchange="PROC.poSetBranch(this.value)" style="padding:4px 8px;border:1px solid #9fa8da;border-radius:5px;font-size:13px;"><option value="">Choose…</option>'
+                + poBranches().map(function (l) { return '<option value="' + escAttr(l) + '"' + (d.branch === l ? " selected" : "") + ">" + esc(locShort(l)) + "</option>"; }).join("") + "</select>"
+                + ' <span style="color:#888;">(the Location filter is not on one branch)</span>';
+            h = head("Approve purchase order" + (d.groups.length > 1 ? "s" : ""))
+                + '<div style="font-size:14px;color:#222;font-weight:600;">Are you approving the PO with these quantities?</div>'
+                + '<div style="font-size:12.5px;color:#555;margin-top:4px;">' + d.groups.length + (d.groups.length === 1 ? " purchase order · " : " purchase orders (one per vendor) · ") + nL + (nL === 1 ? " line · " : " lines · ") + qty(tQ) + " units · about " + money(tV) + "</div>"
+                + '<div style="max-height:46vh;overflow-y:auto;margin-top:6px;border-top:1px solid #eee;border-bottom:1px solid #eee;padding-bottom:8px;">' + body + "</div>"
+                + '<div style="margin-top:10px;font-size:13px;">' + br + "</div>"
+                + (d.err ? '<div style="margin-top:8px;color:#c62828;font-weight:600;font-size:12.5px;">' + esc(d.err) + "</div>" : "")
+                + '<div style="margin-top:16px;display:flex;justify-content:flex-end;gap:8px;">' + btn("Cancel", "poClose()", false, "poDlgCancel") + btn("OK", "poApproved()", true, "poDlgOk") + "</div>";
+        } else if (d.step === "wiise") {
+            h = head("Prepare in Wiise?")
+                + '<div style="font-size:14px;color:#222;font-weight:600;">Do you want to prepare the PO in Wiise?</div>'
+                + '<div style="font-size:12.5px;color:#444;margin-top:8px;line-height:1.6;">' + d.groups.map(function (g) { return "• " + esc(vlabel(g.vendor)) + " — " + g.lines.length + (g.lines.length === 1 ? " line" : " lines"); }).join("<br>")
+                + "<br>Branch <strong>" + esc(locShort(d.branch)) + "</strong> · Assigned User ID <strong>" + PO_ASSIGNED + "</strong> · Posting date <strong>" + today + "</strong>"
+                + "<br>The order is created <strong>Open</strong> in Wiise. It is not released and nothing is sent to the vendor.</div>"
+                + '<div style="margin-top:16px;display:flex;justify-content:flex-end;gap:8px;">' + btn("No", "poClose()", false, "poDlgNo") + btn("Yes", "poSend()", true, "poDlgYes") + "</div>";
+        } else if (d.step === "working") {
+            h = head("Preparing in Wiise…") + '<div style="font-size:13.5px;color:#333;line-height:1.6;">' + esc(d.text || "Starting…") + "</div>"
+                + '<div style="margin-top:8px;font-size:12px;color:#888;">Please keep this window open until it finishes.</div>';
+        } else if (d.step === "result") {
+            h = head("Purchase orders in Wiise") + d.results.map(function (r) {
+                if (r.error) return '<div style="margin-top:8px;padding:9px 12px;border-radius:6px;background:#ffebee;border:1px solid #ef9a9a;color:#b71c1c;font-size:13px;"><strong>' + esc(vlabel(r.vendor)) + " — not created.</strong><br>" + esc(r.error) + "</div>";
+                return '<div style="margin-top:8px;padding:9px 12px;border-radius:6px;background:#e8f5e9;border:1px solid #a5d6a7;color:#1b5e20;font-size:13px;"><strong>' + esc(r.number) + "</strong> created for " + esc(vlabel(r.vendor)) + " — " + r.ok.length + (r.ok.length === 1 ? " line" : " lines") + (r.demo ? " (demo only, nothing sent to Wiise)" : "")
+                    + (r.failed.length ? '<div style="margin-top:6px;color:#b71c1c;"><strong>Not added:</strong> ' + r.failed.map(function (f) { return esc(f.item) + " (" + esc(f.why) + ")"; }).join("; ") + "</div>" : "") + "</div>";
+            }).join("")
+                + '<div style="margin-top:10px;font-size:12.5px;color:#555;">Open the order in Wiise to check it, then release it there. The lines are now marked on the Buy List; the rest are still free for another purchase order.</div>'
+                + '<div style="margin-top:16px;text-align:right;">' + btn("Close", "poClose()", true, "poDlgOk") + "</div>";
+        }
+        ov.innerHTML = '<div style="background:white;border-radius:12px;padding:22px 26px;width:min(760px,94vw);max-height:90vh;overflow-y:auto;box-shadow:0 12px 40px rgba(0,0,0,0.35);">' + h + "</div>";
+    }
+    function poSetBranch(v) { if (PO.dlg) { PO.dlg.branch = v; PO.dlg.err = ""; } }
+    function poApproved() {
+        const d = PO.dlg;
+        if (!d || d.step !== "approve") return;
+        if (!d.branch) { d.err = "Choose the branch this order is delivered to."; return poDrawDialog(); }
+        d.step = "wiise";
+        poDrawDialog();
+    }
+    function poErrText(status, body) {
+        let m = "";
+        try { const j = JSON.parse(body); m = (j.error && j.error.message) || ""; } catch (e) {}
+        return (m || body || "").replace(/\s*CorrelationId:.*$/i, "").slice(0, 260) || ("Wiise answered " + status);
+    }
+    // One purchase order: header → branch + Assigned User ID → lines. Nothing here is
+    // ever retried automatically: a repeated POST would create a second order.
+    async function wiiseCreatePO(vendorNo, branch, lines, say) {
+        const live = !isLocal() || (function () { try { return !!(bcMsalInstance && bcMsalInstance.getAllAccounts()[0]); } catch (e) { return false; } })();
+        if (!live) {   // localhost preview: pretend, so the screens can be tried
+            await new Promise(function (r) { setTimeout(r, 300); });
+            const failed = lines.filter(function (l) { return /FAIL/i.test(l.item); }).map(function (l) { return { item: l.item, why: "demo failure" }; });
+            if (/^FAILV/.test(vendorNo)) throw new Error("demo vendor failure");
+            return { number: "PO-DEMO-" + String(Date.now()).slice(-4), ok: lines.filter(function (l) { return !/FAIL/i.test(l.item); }), failed: failed, demo: true };
+        }
+        const hdr = async function () { return { Authorization: "Bearer " + (await bcGetToken()), Accept: "application/json", "Content-Type": "application/json" }; };
+        const base = BC_API_URL + "/companies(" + (await bcGetCompanyId()) + ")";
+        const today = isoToday();
+        say("Creating the order for " + vlabel(vendorNo) + "…");
+        let r = await fetch(base + "/purchaseOrders", { method: "POST", headers: await hdr(), body: JSON.stringify({ vendorNumber: vendorNo, orderDate: today, postingDate: today }) });
+        let t = await r.text();
+        if (!r.ok) throw new Error(poErrText(r.status, t));
+        const po = JSON.parse(t);
+        const drop = async function () { try { const d = await fetch(base + "/purchaseOrders(" + po.id + ")", { method: "DELETE", headers: await hdr() }); return d.ok; } catch (e) { return false; } };
+        try {
+            const pdUrl = BC_ODATA_URL + "/Company('" + encodeURIComponent(BC_CONFIG.companyName) + "')/purchaseDocuments(" + po.id + ")";
+            r = await fetch(pdUrl, { method: "PATCH", headers: Object.assign({ "If-Match": "*" }, await hdr()), body: JSON.stringify({ locationCode: branch, assignedUserId: PO_ASSIGNED }) });
+            if (!r.ok) throw new Error("Branch / Assigned User ID could not be set: " + poErrText(r.status, await r.text()));
+            r = await fetch(pdUrl, { headers: await hdr() });
+            const pd = r.ok ? await r.json() : {};
+            if (pd.locationCode !== branch || pd.assignedUserId !== PO_ASSIGNED) throw new Error("Wiise did not keep the branch (" + (pd.locationCode || "blank") + ") or Assigned User ID (" + (pd.assignedUserId || "blank") + ").");
+        } catch (e) {
+            const gone = await drop();
+            throw new Error((e.message || String(e)) + (gone ? " The empty order " + po.number + " was removed again." : " The empty order " + po.number + " is still in Wiise; please delete it there."));
+        }
+        const ok = [], failed = [];
+        for (let i = 0; i < lines.length; i++) {
+            const l = lines[i];
+            say(po.number + ": adding line " + (i + 1) + " of " + lines.length + " (" + l.item + ")…");
+            try {
+                r = await fetch(base + "/purchaseOrders(" + po.id + ")/purchaseOrderLines", { method: "POST", headers: await hdr(), body: JSON.stringify({ lineType: "Item", lineObjectNumber: l.item, quantity: l.q }) });
+                if (r.ok) ok.push(l); else failed.push({ item: l.item, why: poErrText(r.status, await r.text()) });
+            } catch (e) { failed.push({ item: l.item, why: e.message || String(e) }); }
+        }
+        if (!ok.length) {
+            const gone = await drop();
+            throw new Error("No line could be added (" + (failed[0] ? failed[0].item + ": " + failed[0].why : "unknown reason") + ")." + (gone ? " The empty order " + po.number + " was removed again." : " The empty order " + po.number + " is still in Wiise; please delete it there."));
+        }
+        return { number: po.number, ok: ok, failed: failed };
+    }
+    async function poSend() {
+        const d = PO.dlg;
+        if (!d || d.step !== "wiise" || PO.busy) return;
+        PO.busy = true;
+        const results = [];
+        const say = function (text) { PO.dlg = { step: "working", text: text }; poDrawDialog(); };
+        say("Starting…");
+        for (const g of d.groups) {
+            try {
+                const res = await wiiseCreatePO(g.vendor, d.branch, g.lines, say);
+                res.vendor = g.vendor;
+                results.push(res);
+                for (const l of res.ok) { PO.done[l.item] = { no: res.number, q: l.q }; delete PO.sel[l.item]; }
+                poSaveDone();
+            } catch (e) {
+                results.push({ vendor: g.vendor, error: e.message || String(e) });
+            }
+        }
+        PO.busy = false;
+        PO.dlg = { step: "result", results: results };
+        render();
+        poDrawDialog();
     }
 
     // ---------- 3. Back Orders ----------
@@ -1026,10 +1402,11 @@ const PROC = (function () {
         host.innerHTML = html;
         if (keep && host.querySelector) { const s2 = host.querySelector(".table-scroll"); if (s2) { s2.scrollTop = keep.t; } }
         fitTables();
+        if (wsTab === "p_buy" && PO.on) poSync(); else syncPoButton();
     }
     function exportCSV() {
         if (!S.last) return;
-        const cols = S.last.cols;
+        const cols = S.last.cols.filter(function (c) { return !c.noexport; });
         const strip = function (h) { const d = document.createElement("div"); d.innerHTML = h; return (d.textContent || "").trim(); };
         // figures go in as real numbers so Excel can add and filter them
         const num = function (c, v) {
@@ -1129,5 +1506,8 @@ const PROC = (function () {
         afterSnapshot: afterSnapshot, liveLoad: liveLoad, loadDemo: loadDemo,
         sortBy: sortBy, more: more, set: set, setLead: setLead, openVendor: openVendor, closeVendor: closeVendor,
         openPO: openPO, clearPO: clearPO, leaveFocus: leaveFocus,
+        syncPoButton: syncPoButton, poButton: poButton, poTick: poTick, poRowClick: poRowClick, poAll: poAll, poQty: poQty,
+        poAddOpen: poAddOpen, poAddClose: poAddClose, poAdd: poAdd, poRemove: poRemove, poExit: poExit,
+        poClose: poClose, poSetBranch: poSetBranch, poApproved: poApproved, poSend: poSend, _po: PO, _wiiseCreatePO: wiiseCreatePO,
         _state: S, _data: function () { return D; } };
 })();

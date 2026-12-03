@@ -10,7 +10,7 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
     <script src="https://alcdn.msauth.net/browser/2.38.0/js/msal-browser.min.js"></script>
     <script src="bc-fetchers.js?v=10"></script>
-    <script src="procure.js?v=8"></script>
+    <script src="procure.js?v=9"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;500;600;700&family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600;700;900&family=JetBrains+Mono:wght@400;500;700&family=Space+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
@@ -1415,6 +1415,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
         <div id="wsTabs" style="display:none;align-items:center;gap:8px;flex-wrap:wrap;">
             <span id="wsTabBtns" style="display:flex;gap:8px;flex-wrap:wrap;"></span>
             <span style="margin-left:auto;display:flex;gap:8px;">
+                <button class="btn btn-outline" id="wsPreparePoBtn" onclick="PROC.poButton()" style="display:none;padding:8px 14px;font-weight:700;" data-help="&lt;strong&gt;Prepare PO / Approve PO&lt;/strong&gt;Prepare PO turns the Buy List into an order form: tick lines, change quantities, add items. Approve PO then asks you to confirm and, if you say yes, creates the purchase order in Wiise (Open, not released).">Prepare PO</button>
                 <button class="btn btn-outline" id="wsExportCsvBtn" onclick="wsExportCSV()" style="padding:8px 14px;">Export to Excel</button>
                 <button class="btn btn-outline" id="wsExportPoBtn" onclick="exportContainerPO()" style="padding:8px 14px;color:#1565c0;border-color:#1565c0;">Export to Excel for PO</button>
             </span>
@@ -7240,6 +7241,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
                 po.disabled = !on;
                 po.style.opacity = on ? '' : '0.45';
             }
+            if (typeof PROC !== 'undefined' && PROC.syncPoButton) PROC.syncPoButton();
             const cb = document.getElementById('wsExportCsvBtn');
             if (cb) {
                 const cur = wsAllTabs().find(x => x.key === wsTab);
