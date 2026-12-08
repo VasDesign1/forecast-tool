@@ -11,7 +11,7 @@
 "use strict";
 
 const BC_CONFIG = {
-    clientId:    "0f3136a8-79cd-4335-9790-7ae3fe5800be",
+    clientId:    "d3cafbe8-5c68-49c1-aa8d-79ccb834868e",   // "BC Sales Snapshot Bot", the same registration the robots use (moved off "VicAir Forecast Tool" 2026-12-08)
     tenantId:    "68c88731-a731-4307-bb12-28557affd0ca",
     environment: "Production",
     companyName: "VICAIR Pty Ltd",
@@ -26,13 +26,14 @@ const BC_ODATA_URL = BC_API_BASE + "/ODataV4";
 // snapshots/, NAV history as nav-data.bin). Written by the snapshot robot
 // (scripts/sp-upload.js, delegated refresh token) and read by the browser
 // through Microsoft Graph with the signed-in user's token — Files.Read.All
-// on the "VicAir Forecast Tool" app registration. Knowing the path grants
+// on the "BC Sales Snapshot Bot" app registration. Knowing the path grants
 // nothing: Graph enforces the folder's SharePoint ACL.
 const SP_CONFIG = {
     host:   "vicairptyltd.sharepoint.com",
     folder: "Vic Air Shared Docs Folder/03.0 Corporate/3.05 IT and Communications/bc-tools/forecast-tool",
 };
-const GRAPH_SCOPES = ["https://graph.microsoft.com/Files.Read.All"];
+// Files.ReadWrite.All is the permission that registration holds (admin-consented); the pages only read.
+const GRAPH_SCOPES = ["https://graph.microsoft.com/Files.ReadWrite.All"];
 
 // Wiise went live 2026-04-30; everything before this date comes from the
 // baked-in NAV export (nav-data.bin), everything from it onward from Wiise.
