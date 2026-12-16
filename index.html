@@ -10,7 +10,7 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
     <script src="https://alcdn.msauth.net/browser/2.38.0/js/msal-browser.min.js"></script>
     <script src="bc-fetchers.js?v=13"></script>
-    <script src="procure.js?v=14"></script>
+    <script src="procure.js?v=15"></script>
     <script src="stock-value.js?v=1"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -6275,7 +6275,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
             'Linear Regression': '<strong>Linear Regression — trend line</strong>Draws a straight line through every complete month and carries it forward. Use for items clearly growing or shrinking; one unusual month can tilt the line.<em>e.g. sales climbing 50 → 150 over a year keeps climbing in the forecast. Skips the current, unfinished month.</em>',
             'Exp. Smoothing': '<strong>Exp. Smoothing — Holt\'s method</strong>Follows the current level and trend, leaning on recent months but smoothing out spikes. A middle ground: reacts faster than Linear Regression without jumping on one big month.<em>e.g. demand jumps 80 → 120: the forecast moves up to about 108, not straight to 120. Skips the current, unfinished month.</em>',
             'Seasonal': '<strong>Seasonal — monthly pattern + trend</strong>Learns each calendar month\'s usual share of sales (e.g. heating parts peak in winter), finds the underlying trend, then forecasts month by month with that pattern added back. Needs 6+ complete months; best with 12+.<em>e.g. baseline 100/month with a winter index of 1.8 → 180 forecast for that month.</em>',
-            'Order to Min': '<strong>Order to Min</strong>Adds an Order Qty column. When stock (on hand − on sales orders + on purchase orders) is at or below the Min level set in Wiise, it shows how many to buy to bring it up to the Max level, rounded up to the order multiple. Above the Min it shows 0. Items with no Max top up to the Min; items with no Min show “-”.',
+            'Order to Min': '<strong>Order to Min</strong>Adds an Order Qty column. When stock (on hand − on sales orders + on purchase orders) is at or below the Min level set in Wiise, it shows how many to buy to bring it up to the Max level, rounded up to the order multiple. Above the Min it shows 0. Items with no Max top up to the Min; items with no Min show “-”.<em>On the Buy List: lists only the items at or below their Min.</em>',
             'Round up': '<strong>Round up</strong>Shows usage and forecast quantities as whole units, always rounded up (10.2 → 11), instead of one decimal place.',
             'Reorder policy': '<strong>Reorder policy</strong>Items with Reordering Policy = Order in Wiise are back-to-back specials we never stock.<em>ON: hidden unless they have open sales-order quantity. OFF: all shown.</em>',
             'Stock gauge': '<strong>Stock gauge</strong>Adds a small bar to the Inventory column: the shaded band is Min → Max from Wiise, the marker is stock on hand. Red = below Min, purple = above Max. Only for items with a Max set.',
@@ -7575,7 +7575,9 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
         // is in; each chip acts on the ACTIVE tab and dims when not relevant there.
         function wsChipToggle(kind) {
             const onPlanner = wsTab === 'planner';
-            if (kind === 'minorder' || kind === 'gauge' || kind === 'status') {
+            if (kind === 'minorder' && wsTab === 'p_buy') {
+                PROC.set('buyMin', !PROC.buyMinOn());   // the Buy List keeps its own on/off
+            } else if (kind === 'minorder' || kind === 'gauge' || kind === 'status') {
                 if (onPlanner) togglePlannerExtra(kind); else toggleTableExtra(kind);
             } else if (kind === 'roundup') {
                 toggleTableExtra('roundup');
@@ -7590,10 +7592,11 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
             const onPlanner = wsTab === 'planner';
             const plannerTableShown = onPlanner && (plannerState.group === 'item' || wsPlannerVendor);
             const wrap = (on, inner) => '<span style="' + (on ? '' : 'opacity:0.45;pointer-events:none;') + '">' + inner + '</span>';
-            const minOn = onPlanner ? !!plannerExtras.minorder : !!tableExtras.minorder;
+            const onBuy = wsTab === 'p_buy' && wsProcTab();
+            const minOn = onBuy ? PROC.buyMinOn() : onPlanner ? !!plannerExtras.minorder : !!tableExtras.minorder;
             const gaugeOn = onPlanner ? !!plannerExtras.gauge : !!tableExtras.gauge;
             const statusOn = onPlanner ? !!plannerExtras.status : !!tableExtras.status;
-            bar.innerHTML = wrap(onResults || plannerTableShown, plannerChip(minOn, "wsChipToggle('minorder')", 'Order to Min'))
+            bar.innerHTML = wrap(onResults || plannerTableShown || onBuy, plannerChip(minOn, "wsChipToggle('minorder')", 'Order to Min'))
                 + wrap(onResults, plannerChip(!!tableExtras.roundup, "wsChipToggle('roundup')", 'Round up'))
                 + pairButtonHtml('pol')
                 + wrap(onResults || plannerTableShown, plannerChip(gaugeOn, "wsChipToggle('gauge')", 'Stock gauge'))

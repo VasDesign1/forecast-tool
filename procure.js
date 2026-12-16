@@ -29,7 +29,7 @@ const PROC = (function () {
     let loading = false;
     const S = {
         sort: {}, pages: {}, last: null,
-        poFilter: "all", poItem: null, poKeep: false, buyWindow: 14, runwayAll: false, runwayWeeks: 12,
+        poFilter: "all", poItem: null, poKeep: false, buyWindow: 14, buyMin: false, runwayAll: false, runwayWeeks: 12,
         trNoMin: false, mmAll: false, slowMonths: 6, slowCat: "all", vendor: null, backFilter: "all",
         tile: {},   // tab id → label of the summary tile clicked as a filter
     };
@@ -312,6 +312,8 @@ const PROC = (function () {
     function leaveFocus() { if (S.poKeep) S.poKeep = false; else S.poItem = null; }
 
     // ---------- 2. Buy List ----------
+    // "Order to Min" on (S.buyMin): only items at or below their Min, filled up to the Max,
+    // by the same orderToMin() as Forecast Results; forecast, lead time and window play no part.
     function buyRows(windowDays) {
         const pct = 1 + increasePct() / 100;
         const rows = [];
@@ -322,14 +324,22 @@ const PROC = (function () {
             const ld = leadDays(r.vendorNo, r.itemNo);
             const daysToFloor = daily > 0 ? (pos - floor) / daily : (pos < floor ? 0 : Infinity);
             const orderIn = daysToFloor - ld.d;
-            let need = Math.max(r.net, floor - pos);
-            if (!(need > 0) || orderIn > windowDays) continue;
-            need = Math.ceil(need);
             const mult = r.skuMult > 1 ? r.skuMult : 0;
-            const buy = mult ? Math.ceil(need / mult) * mult : need;
+            let buy, by = orderIn;
+            if (S.buyMin) {
+                const o = orderToMin({ availInv: r.availInv, salesQty: r.salesQty, purchQty: r.purchQty }, { min: floor, max: r.skuMax || 0, mult: r.skuMult || 0 });
+                if (!o || !(o.buy > 0)) continue;
+                buy = o.buy;
+                by = Math.min(0, orderIn);   // already at the Min: always ORDER NOW
+            } else {
+                let need = Math.max(r.net, floor - pos);
+                if (!(need > 0) || orderIn > windowDays) continue;
+                need = Math.ceil(need);
+                buy = mult ? Math.ceil(need / mult) * mult : need;
+            }
             rows.push({ item: r.itemNo, desc: r.description, vendor: r.vendorNo, vl: vlabel(r.vendorNo), inv: r.availInv, so: r.salesQty, po: r.purchQty,
                 min: r.skuMin, max: r.skuMax, monthly: monthly, cover: daily > 0 ? pos / monthly : null, lead: ld.d, leadSrc: ld.src,
-                orderIn: isFinite(orderIn) ? Math.floor(orderIn) : 9999, buy: buy, mult: mult, unit: cost(r.itemNo), val: buy * cost(r.itemNo) });
+                orderIn: isFinite(by) ? Math.floor(by) : 9999, buy: buy, mult: mult, unit: cost(r.itemNo), val: buy * cost(r.itemNo) });
         }
         return rows;
     }
@@ -337,20 +347,20 @@ const PROC = (function () {
         { k: "vl", t: "Vendor", h: "The item's vendor in Wiise.", f: function (r) { return r.vendor ? '<a href="#" onclick="PROC.openVendor(\'' + escAttr(r.vendor) + '\');return false;" style="color:#1a237e;text-decoration:none;">' + esc(r.vl) + "</a>" : '<span style="color:#888;">No vendor</span>'; } },
         { k: "item", t: "Item", f: function (r) { return itemLink(r.item); } },
         { k: "desc", t: "Description", f: function (r) { return descCell(r.desc); } },
-        { k: "orderIn", t: "Order By", n: 1, h: "The latest day to place the order so stock arrives before it drops to the Min level (or to zero when no Min is set). Stock position less the lead time.",
+        { k: "orderIn", t: "Order By", n: 1, h: "The latest day to place the order so stock arrives before it drops to the Min level (or to zero when no Min is set). Stock position less the lead time. With Order to Min on, every line is ORDER NOW.",
             f: function (r) {
                 if (poBuyOn() && PO.done[r.item]) return '<span style="white-space:nowrap;">' + badge("ON " + PO.done[r.item].no, "#2e7d32") + wiiseLink(PO.done[r.item].no) + "</span>";
                 if (r.extra) return badge("ADDED", "#455a64");
                 return r.orderIn <= 0 ? badge("ORDER NOW", "#c62828") : badge(dmy(addDays(TODAY, r.orderIn)), r.orderIn <= 7 ? "#e65100" : "#1565c0");
             },
             csv: function (r) { return r.extra ? "Added" : r.orderIn <= 0 ? "Now" : dmy(addDays(TODAY, r.orderIn)); } },
-        { k: "buy", t: "Order Qty", n: 1, h: "Suggested quantity: what the Forecast Period needs after stock, sales orders and purchase orders, and at least enough to reach the Min. Rounded up to the order multiple.", f: function (r) { return "<strong>" + qty(r.buy) + "</strong>"; } },
+        { k: "buy", t: "Order Qty", n: 1, h: "Suggested quantity: what the Forecast Period needs after stock, sales orders and purchase orders, and at least enough to reach the Min. Rounded up to the order multiple. With Order to Min on: enough to fill up to the Max instead.", f: function (r) { return "<strong>" + qty(r.buy) + "</strong>"; } },
         { k: "mult", t: "Multiple", n: 1, h: "Order multiple from the stockkeeping unit in Wiise: the item is bought in lots of this size, and the Order Qty is rounded up to it. Blank when the item has no multiple.", f: function (r) { return r.mult ? qty(r.mult) : ""; } },
         { k: "inv", t: "On Hand", n: 1, h: "Stock on hand for the selected branches." },
         { k: "so", t: "On SO", n: 1, h: "Quantity on open sales orders." },
         { k: "po", t: "On PO", n: 1, h: "Quantity already on open purchase orders." },
         { k: "min", t: "Min", n: 1, h: "Reorder point from the stockkeeping unit in Wiise." },
-        { k: "max", t: "Max", n: 1, h: "Maximum inventory from the stockkeeping unit in Wiise. Shown for reference; the suggested quantity does not use it." },
+        { k: "max", t: "Max", n: 1, h: "Maximum inventory from the stockkeeping unit in Wiise. Only used when Order to Min is on: the Order Qty then fills up to it." },
         { k: "monthly", t: "Use / Month", n: 1, h: "Average monthly usage under the selected forecast method, including the Increase %." },
         { k: "cover", t: "Cover (Months)", n: 1, h: "How long stock on hand plus purchase orders, less sales orders, lasts at the monthly usage.", f: function (r) { return r.cover == null ? "-" : r.cover.toFixed(1); } },
         { k: "lead", t: "Lead (Days)", n: 1, h: "Days from order to arrival: typed in on the Vendors tab, else measured from past receipts, else " + DEFAULT_LEAD + " days.", f: function (r) { return r.lead + ' <span style="color:#888;font-size:10.5px;">' + esc(r.leadSrc) + "</span>"; }, csv: function (r) { return r.lead; } },
@@ -362,9 +372,10 @@ const PROC = (function () {
         let rows = buyRows(w);
         const vs = {}; let now = 0, val = 0;
         for (const r of rows) { vs[r.vendor] = 1; if (r.orderIn <= 0) now++; val += r.val; }
-        const controls = chip(w === 0, "set('buyWindow',0)", "Order now") + chip(w === 14, "set('buyWindow',14)", "Next 2 weeks") + chip(w === 30, "set('buyWindow',30)", "Next month") + chip(w === Infinity, "set('buyWindow',Infinity)", "Everything needed");
+        const windows = chip(w === 0, "set('buyWindow',0)", "Order now") + chip(w === 14, "set('buyWindow',14)", "Next 2 weeks") + chip(w === 30, "set('buyWindow',30)", "Next month") + chip(w === Infinity, "set('buyWindow',Infinity)", "Everything needed");
+        const controls = S.buyMin ? '<span style="display:flex;gap:6px;opacity:0.45;pointer-events:none;">' + windows + "</span>" : windows;
         const tl = [
-            { l: "Items to order", v: rows.length.toLocaleString(), h: "Items whose order-by date falls inside the chosen window." },
+            { l: "Items to order", v: rows.length.toLocaleString(), h: S.buyMin ? "Items at or below their Min." : "Items whose order-by date falls inside the chosen window." },
             { l: "Order now", v: now.toLocaleString(), c: now ? "#c62828" : "#2e7d32", h: "Items already at or past their order-by date.", f: function (r) { return r.orderIn <= 0; } },
             { l: "Vendors", v: Object.keys(vs).length.toLocaleString(), h: "Vendors these items come from." },
             { l: "Est. value", v: money(val), h: "Suggested quantities at unit cost. Items without a cost count as zero." },
@@ -373,7 +384,8 @@ const PROC = (function () {
         rows = tileRows("buy", tl, all);
         return shell("Buy List", rows.length.toLocaleString() + " items to order", controls,
             tiles(tl, "buy") + (poBuyOn() ? poBody(rows)
-                : note("An item is listed when its stock position (on hand − sales orders + purchase orders) will reach the Min before a new order could arrive. Lead time: typed in on the Vendors tab, else measured from past receipts, else " + DEFAULT_LEAD + " days. Export to Excel gives a PO-ready list by vendor. <strong>Prepare PO</strong> (top right) turns this list into a purchase order.")
+                : note(S.buyMin ? "<strong>Order to Min is on.</strong> An item is listed when its stock position (on hand − sales orders + purchase orders) is at or below its Min, and the Order Qty fills it up to the Max, rounded up to the Multiple. Items with no Min are not listed. Forecast and lead time are not used. <strong>Prepare PO</strong> (top right) turns this list into a purchase order."
+                    : "An item is listed when its stock position (on hand − sales orders + purchase orders) will reach the Min before a new order could arrive. Lead time: typed in on the Vendors tab, else measured from past receipts, else " + DEFAULT_LEAD + " days. Export to Excel gives a PO-ready list by vendor. <strong>Prepare PO</strong> (top right) turns this list into a purchase order.")
                     + table("buy", BUY_COLS, rows, { k: "orderIn", d: 1 })));
     }
 
@@ -1739,7 +1751,7 @@ const PROC = (function () {
 
     return { TABS: TABS, tabs: tabs, enabled: enabled, isTab: isTab, render: render, exportCSV: exportCSV, setData: setData,
         afterSnapshot: afterSnapshot, liveLoad: liveLoad, loadDemo: loadDemo,
-        sortBy: sortBy, more: more, set: set, setLead: setLead, openVendor: openVendor, closeVendor: closeVendor,
+        buyMinOn: function () { return S.buyMin; }, sortBy: sortBy, more: more, set: set, setLead: setLead, openVendor: openVendor, closeVendor: closeVendor,
         openPO: openPO, clearPO: clearPO, leaveFocus: leaveFocus,
         syncPoButton: syncPoButton, poButton: poButton, poTick: poTick, poRowClick: poRowClick, poAll: poAll, poQty: poQty,
         poAddOpen: poAddOpen, poAddClose: poAddClose, poAdd: poAdd, poRemove: poRemove, poExit: poExit,
