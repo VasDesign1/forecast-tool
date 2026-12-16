@@ -1576,7 +1576,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
                     </div>
                     <div id="containerCustomMonthsWrap" style="display:none;">
                         <label style="font-size:12px;font-weight:600;color:#555;">Custom Months:</label><br>
-                        <input type="number" id="containerCustomMonths" value="" min="0.5" step="0.5" placeholder="e.g. 7.5" style="width:100px;padding:6px 10px;border:1px solid #ccc;border-radius:6px;font-size:13px;margin-top:4px;" onchange="buildContainerPlan()">
+                        <input type="number" id="containerCustomMonths" value="" min="0.25" step="0.25" title="0.25 = 1 week, 0.5 = 2 weeks" placeholder="e.g. 7.5" style="width:100px;padding:6px 10px;border:1px solid #ccc;border-radius:6px;font-size:13px;margin-top:4px;" onchange="buildContainerPlan()">
                     </div>
                     <div>
                         <label style="font-size:12px;font-weight:600;color:#555;">Increase %:</label><br>
@@ -4528,7 +4528,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
             } else {
                 const periodVal = document.getElementById('containerPeriod').value;
                 if (periodVal === 'custom') {
-                    months = Math.max(0.5, parseFloat(document.getElementById('containerCustomMonths').value) || 3);
+                    months = Math.max(0.25, parseFloat(document.getElementById('containerCustomMonths').value) || 3);
                 } else {
                     months = parseFloat(periodVal) || 3;
                 }
@@ -5756,7 +5756,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
 
             html += '<div style="display:flex;gap:15px;align-items:center;flex-wrap:wrap;">';
             html += '<div><label style="font-size:12px;font-weight:600;color:#555;">Forecast Months:</label><br>';
-            html += '<input type="number" id="detailCustomMonths" value="' + escAttr(customMonthsVal) + '" min="0.5" step="0.5" placeholder="e.g. 7.5" style="width:100px;padding:6px 10px;border:1px solid #ccc;border-radius:6px;font-size:13px;margin-top:4px;" onchange="renderItemDetailContent(\'' + escJS(itemNo) + '\',' + rowCount + ')"></div>';
+            html += '<input type="number" id="detailCustomMonths" value="' + escAttr(customMonthsVal) + '" min="0.25" step="0.25" title="0.25 = 1 week, 0.5 = 2 weeks" placeholder="e.g. 7.5" style="width:100px;padding:6px 10px;border:1px solid #ccc;border-radius:6px;font-size:13px;margin-top:4px;" onchange="renderItemDetailContent(\'' + escJS(itemNo) + '\',' + rowCount + ')"></div>';
             html += '<div><label style="font-size:12px;font-weight:600;color:#555;">Increase %:</label><br>';
             html += '<input type="number" id="detailPctInput" value="' + escAttr(pctVal) + '" min="0" step="1" placeholder="e.g. 10" style="width:90px;padding:6px 10px;border:1px solid #ccc;border-radius:6px;font-size:13px;margin-top:4px;" onchange="renderItemDetailContent(\'' + escJS(itemNo) + '\',' + rowCount + ')"></div>';
             html += '<div style="display:flex;gap:6px;margin-top:18px;">';
@@ -6098,8 +6098,8 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
             if (document.getElementById('plannerVendorModal').classList.contains('active')) renderPlannerVendorDetail();
         }
         function setPlannerCustomMonths(v) {
-            const n = parseFloat(v);   // decimals welcome: 7.6, 10.3, ...
-            if (n >= 0.5 && n <= 60) setPlannerOpt('months', n);
+            const n = parseFloat(v);   // decimals welcome: 7.6, 10.3, ... 0.25 = 1 week
+            if (n >= 0.25 && n <= 60) setPlannerOpt('months', n);
         }
         function togglePlannerMax() {
             plannerState.maximized = !plannerState.maximized;
@@ -6312,7 +6312,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
                 + plannerChip(months === 3, "setPlannerOpt('months','3')", '3M') + ' '
                 + plannerChip(months === 6, "setPlannerOpt('months','6')", '6M') + ' '
                 + plannerChip(months === 12, "setPlannerOpt('months','12')", '12M') + ' '
-                + '<input type="number" min="0.5" max="60" step="0.1" id="plannerCustomMonths" value="' + (isPreset ? '' : months) + '" placeholder="e.g. 7.6"'
+                + '<input type="number" min="0.25" max="60" step="0.05" title="0.25 = 1 week, 0.5 = 2 weeks" id="plannerCustomMonths" value="' + (isPreset ? '' : months) + '" placeholder="e.g. 7.6"'
                 + ' onchange="setPlannerCustomMonths(this.value)"'
                 + ' style="width:95px;padding:6px 10px;border-radius:6px;font-size:12px;border:1px solid ' + (isPreset ? '#ccc' : '#1a237e') + ';' + (isPreset ? '' : 'background:#e8eaf6;font-weight:700;color:#1a237e;') + '">'
                 + ' <span style="color:#888;">months</span></span></div>';
@@ -6644,7 +6644,8 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
 
             // Lane cut-offs follow the horizon (fmtMo trims trailing zeros: 0.5, 1, 6...)
             const cuts = plannerLaneCuts();
-            const fmtMo = (n) => (Math.round(n * 10) / 10).toLocaleString();
+            const moDp = plannerState.months < 0.5 ? 100 : 10;   // 1 week: cut-offs are 0.04 / 0.13 / 0.5
+            const fmtMo = (n) => (Math.round(n * moDp) / moDp).toLocaleString();
             const defs = [
                 ['order', 'ORDER NOW', '#c62828', 'under ' + fmtMo(cuts.order) + ' mo of cover'],
                 ['watch', 'WATCH', '#e65100', fmtMo(cuts.order) + '–' + fmtMo(cuts.watch) + ' mo of cover'],
@@ -7490,7 +7491,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
         }
         function wsSetCustomMonths(v) {
             const n = parseFloat(v);
-            if (n >= 0.5) wsSetPlannerOpt('months', n);
+            if (n >= 0.25) wsSetPlannerOpt('months', n);
             else wsRenderFilterChips();
         }
         function wsSetPct(v) {
@@ -7516,7 +7517,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
                 + plannerChip(pOn(3), "wsSetPlannerOpt('months','3')", '3M') + ' '
                 + plannerChip(pOn(6), "wsSetPlannerOpt('months','6')", '6M') + ' '
                 + plannerChip(pOn(12), "wsSetPlannerOpt('months','12')", '12M') + '</span> '
-                + '<input type="number" min="0.5" step="0.1" value="' + (isPreset ? '' : months) + '" placeholder="e.g. 7.6"'
+                + '<input type="number" min="0.25" step="0.05" title="0.25 = 1 week, 0.5 = 2 weeks" value="' + (isPreset ? '' : months) + '" placeholder="e.g. 7.6"'
                 + ' onchange="wsSetCustomMonths(this.value)"'
                 + ' style="width:58px;padding:4px 6px;border-radius:6px;font-size:11.5px;border:1px solid ' + (isPreset ? '#ccc' : '#1a237e') + ';"></span>'
                 + '<span style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">'
@@ -8161,7 +8162,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
         }],
         [/wsChipToggle\('(\w+)'\)|toggleTableExtra\('(\w+)'\)|togglePlannerExtra\('(\w+)'\)|toggleReorderPolicy/, (m, el) => (typeof CHIP_TIPS !== 'undefined' && CHIP_TIPS[(el.textContent || '').trim()]) || null],
         [/wsSetPlannerOpt\('months','(\d+)'\)/, m => B('Forecast Period — ' + m[1] + ' months', 'How far ahead to plan. Drives the Order Planner, Priority Lanes and Container Planner. On Forecast Results the 3M/6M/12M columns are always shown.')],
-        [/wsSetCustomMonths/, () => B('Custom Forecast Period', 'Type any number of months (e.g. 7.6). Forecast Results then shows one forecast column for that period, and the planners use it too.')],
+        [/wsSetCustomMonths/, () => B('Custom Forecast Period', 'Type any number of months (e.g. 7.6). 0.25 is 1 week and 0.5 is 2 weeks. Forecast Results then shows one forecast column for that period, and the planners use it too.')],
         [/wsSetPct|setContainerPct|onIncreaseChanged/, () => B('Increase %', 'Lifts every forecast by a percentage — e.g. +10% if you expect 10% more demand. Applies to Forecast Results, Order Planner, Priority Lanes, Container Planner and the exports. Usage history is not changed.')],
         [/setDetailPct/, () => B('Increase % (this item)', 'Lifts this item’s custom forecast only.')],
         [/wsSetPlannerOpt\('period','(\w+)'\)/, m => B('Period — ' + m[1], 'Order Planner only: show the order rate per week or per month.')],
