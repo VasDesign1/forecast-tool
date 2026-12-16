@@ -10,8 +10,8 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
     <script src="https://alcdn.msauth.net/browser/2.38.0/js/msal-browser.min.js"></script>
     <script src="bc-fetchers.js?v=13"></script>
-    <script src="procure.js?v=16"></script>
-    <script src="stock-value.js?v=1"></script>
+    <script src="procure.js?v=17"></script>
+    <script src="stock-value.js?v=2"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;500;600;700&family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600;700;900&family=JetBrains+Mono:wght@400;500;700&family=Space+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
@@ -3885,9 +3885,11 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
         const PAIR_FILTERS = {
             repl: { name: 'Replenishment', head: 'Replenishment system · branch', btn: 'replBtn', order: ['Purchase', 'Assembly'],
                 get: (u) => u.rep || null,
+                optHelp: 'Tick to show the items with this Replenishment System at this branch, with that branch’s figures. Tick several to add them together. If Reorder policy is ticked too, an item must match both at the same branch.',
                 help: 'Tick one or more Replenishment System and branch pairs from the Wiise stockkeeping units. Only items set that way at that branch are shown, with figures for those branches.<em>The Location filter is switched off while anything is ticked. Nothing ticked: everything shows.</em>' },
             pol: { name: 'Reorder policy', head: 'Reordering policy · branch', btn: 'polBtn', order: ['Fixed Reorder Qty.', 'Maximum Qty.', 'Order', 'Lot-for-Lot', 'Blank'],
                 get: (u) => u.pn === undefined ? null : (u.pn || 'Blank'),
+                optHelp: 'Tick to show the items with this Reordering Policy at this branch, with that branch’s figures. Tick several to add them together. If Replenishment is ticked too, an item must match both at the same branch.',
                 help: 'Tick one or more Reordering Policy and branch pairs from the Wiise stockkeeping units. Only items set that way at that branch are shown, with figures for those branches.<em>The Location filter is switched off while anything is ticked. Nothing ticked: “Order” items (back-to-back specials we never stock) stay hidden unless they have an open sales order; the box at the bottom of the list switches that off.</em>' },
         };
         const pairSel = { repl: [], pol: [] };   // ticked "TYPE|branch" pairs
@@ -4029,7 +4031,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
             for (const o of pairOptions(kind)) {
                 if (last !== null && o.type !== last) h += line;
                 last = o.type;
-                h += '<label style="display:flex;align-items:center;gap:8px;padding:5px 14px;cursor:pointer;white-space:nowrap;">'
+                h += '<label data-help="' + escAttr('<strong>' + esc(o.type + ' – ' + locShort(o.loc)) + '</strong>' + f.optHelp + '<em>The number is how many items are set this way at that branch.</em>') + '" style="display:flex;align-items:center;gap:8px;padding:5px 14px;cursor:pointer;white-space:nowrap;">'
                     + '<input type="checkbox"' + (pairSet[kind][o.key] ? ' checked' : '') + ' onchange="pairToggle(\'' + kind + '\',\'' + escAttr(escJS(o.key)) + '\')">'
                     + '<span>' + esc(o.type + ' – ' + locShort(o.loc)) + '</span>'
                     + '<span style="margin-left:auto;padding-left:14px;color:#888;font-size:11px;">' + o.n.toLocaleString() + (o.n === 1 ? ' item' : ' items') + '</span></label>';
@@ -4037,7 +4039,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
             h += line;
             if (kind === 'pol') {
                 const used = pairSel.pol.length > 0;
-                h += '<label style="display:flex;align-items:flex-start;gap:8px;padding:5px 14px;cursor:pointer;' + (used ? 'opacity:0.45;pointer-events:none;' : '') + '">'
+                h += '<label id="polHideOrderRow" style="display:flex;align-items:flex-start;gap:8px;padding:5px 14px;cursor:pointer;' + (used ? 'opacity:0.45;pointer-events:none;' : '') + '">'
                     + '<input type="checkbox" id="polHideOrder"' + (hideReorderPolicyItems ? ' checked' : '') + (used ? ' disabled' : '') + ' onchange="toggleReorderPolicy();wsRenderExtras();">'
                     + '<span>Nothing ticked: hide “Order” items that have no open sales order</span></label>' + line;
             }
@@ -4108,7 +4110,9 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
                 .sort((a, b) => (a === '') - (b === '') || a.localeCompare(b, undefined, { numeric: true }));
             box.innerHTML = iccShown.map((c, i) => {
                 const n = cnt[c] || 0, name = itemCatNames[c] || '', on = iccSet.has(c);
-                return '<label style="display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:6px;cursor:pointer;min-width:0;' + (n || on ? '' : 'opacity:0.5;') + '">'
+                return '<label data-help="' + escAttr('<strong>' + esc((c || 'No category') + (name ? ' – ' + name : '')) + '</strong>'
+                    + (c ? 'Tick to show only this category in the whole tool. Tick several to add them together.' : 'Items with no category on their Wiise item card, or with no item card at all (old codes, freight lines).')
+                    + '<em>The number is how many items it would show with your other filters as they are.</em>') + '" style="display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:6px;cursor:pointer;min-width:0;' + (n || on ? '' : 'opacity:0.5;') + '">'
                     + '<input type="checkbox"' + (on ? ' checked' : '') + ' onchange="iccToggle(' + i + ')">'
                     + '<span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="' + escAttr((c || 'No category') + (name ? ' – ' + name : '')) + '"><strong>' + esc(c || 'No category') + '</strong>'
                     + (name && name.toLowerCase() !== c.toLowerCase() ? ' <span style="color:#777;">' + esc(name) + '</span>' : '') + '</span>'
@@ -8167,13 +8171,36 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
         [/^predicted forecast/i, B('Predicted Forecast', 'After Optimize: how many months each adjusted order quantity will last.')],
     ];
 
+    const PROC_TABS = {
+        po: B('Purchase Orders', 'Every open purchase order line still to arrive, with its expected date and how late it is.'),
+        buy: B('Buy List', 'What to buy, how many and by when, so stock arrives before it drops to the Min. Prepare PO turns the list into a purchase order.'),
+        back: B('Back Orders', 'Sales order lines that stock on hand cannot fill, and the purchase order that will cover each one.', 'The Vendor filter goes by who it was purchased from. Lines with no purchase order yet go by the item’s normal vendor.'),
+        runway: B('Stock Runway', 'Stock projected week by week, so you can see when each item runs out.'),
+        transfer: B('Branch Transfers', 'Stock one branch can spare that another branch is short of, so it can be moved instead of bought.'),
+        minmax: B('Min/Max Review', 'Compares the Min and Max set in Wiise with what each branch really uses, and suggests new levels. Nothing is written to Wiise.'),
+        vendors: B('Vendors', 'Each vendor’s open orders, overdue lines, lead time, on-time record and spend. Click a vendor for the detail.'),
+        slow: B('Slow & Dead Stock', 'Stock on hand that is not moving, has over 12 months of cover or is above its Max, with its value.'),
+        accuracy: B('Forecast Accuracy', 'Tests each forecast method on past months and shows which one came closest to what was really used.'),
+    };
+    const weeksHelp = n => B(n + ' weeks', 'How many weeks ahead to project the stock.');
+    const PROC_CHIPS = {
+        poFilter: { all: B('All', 'Every open purchase order line.'), overdue: B('Overdue', 'Only lines past their expected date.'), week: B('Due in 7 days', 'Only lines expected within the next week.') },
+        buyWindow: { '0': B('Order now', 'Only items already at or past the day they should be ordered.'), '14': B('Next 2 weeks', 'Items that need ordering now or within 14 days.'), '30': B('Next month', 'Items that need ordering now or within 30 days.'), Infinity: B('Everything needed', 'Every item the Forecast Period says to buy, however far off the order date is.') },
+        backFilter: { all: B('All', 'Every sales order line short of stock.'), nopo: B('Not covered', 'Lines with no purchase order behind them, or one that is too small.'), late: B('Covered late', 'Lines whose purchase order is overdue, or lands after the customer’s shipment date.') },
+        runwayWeeks: { '8': weeksHelp(8), '12': weeksHelp(12), '26': weeksHelp(26) },
+        runwayAll: { '*': B('Show items that last', 'Also lists the items that do not run out within the weeks shown.') },
+        trNoMin: { '*': B('Include branches without a Min', 'Also counts a branch as short when it has no Min in Wiise but holds less than one month of its own usage.') },
+        mmAll: { '*': B('Show OK rows', 'Also lists the items whose Min and Max already look right.') },
+        slowCat: { all: B('All', 'Dead, slow and over-Max stock together.'), DEAD: B('Dead', 'In stock, with no usage for the number of months chosen on the left.'), SLOW: B('Slow', 'More than 12 months of cover at the current usage.'), 'OVER MAX': B('Over Max', 'Stock on hand above the Max set in Wiise.') },
+    };
+
     // Actions: matched against onclick / onchange of the element (or an ancestor)
     const ACTIONS = [
         [/openThemePicker/, () => B('Theme', 'Change the colours and fonts of the tool. Saved on this computer.')],
         [/toggleWorkspace/, () => B('Tab View', 'ON: filters across the top, each part of the tool on its own tab (Forecast Results, Container, Predicted, Order Planner, Priority Lanes). OFF: the original one long page.')],
         [/toggleHelpMode/, () => B('Help (?)', 'Click to turn help on or off. While it is on, hover over anything to see what it means.')],
         [/wsToggleTop/, () => B('Show / hide the top panel', 'Opens the Wiise login, Fast lookup, NAV and data options, plus import details. Click again to tuck it away.')],
-        [/connectToWiise/, () => B('Login & Load All Data', 'Signs in to Wiise and loads everything live: item ledger entries from 1 May 2026, items, vendors, branch stock, open orders, min/max levels and cubic metres. Takes a minute or two.')],
+        [/connectToWiise/, () => B('Login & Load All Data', 'Signs in to Wiise and loads everything live: item ledger entries from 1 May 2026, items, vendors, branch stock, open orders, min/max levels, cubic metres and purchasing data. Takes about 3 minutes; the item list is the slow part. For a quick start use Fast lookup.')],
         [/refreshFromWiise/, () => B('Refresh Data', 'Loads everything from Wiise again so the figures are up to the minute.')],
         [/disconnectWiise/, () => B('Logout', 'Signs out of Wiise.')],
         [/toggleManualUpload/, () => B('Manual upload', 'Load data from Excel exports instead of Wiise (ledger entries, item list, vendor list).')],
@@ -8198,7 +8225,8 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
         }],
         [/wsChipToggle\('(\w+)'\)|toggleTableExtra\('(\w+)'\)|togglePlannerExtra\('(\w+)'\)|toggleReorderPolicy/, (m, el) => (typeof CHIP_TIPS !== 'undefined' && CHIP_TIPS[(el.textContent || '').trim()]) || null],
         [/wsSetPlannerOpt\('months','(\d+)'\)/, m => B('Forecast Period — ' + m[1] + ' months', 'How far ahead to plan. Drives the Order Planner, Priority Lanes and Container Planner. On Forecast Results the 3M/6M/12M columns are always shown.')],
-        [/wsSetCustomMonths/, () => B('Custom Forecast Period', 'Type any number of months (e.g. 7.6). 0.25 is 1 week and 0.5 is 2 weeks. Forecast Results then shows one forecast column for that period, and the planners use it too.')],
+        [/wsSetCustomMonths/, () => B('Custom Forecast Period', 'Type any number of months (e.g. 7.6). 0.25 is 1 week and 0.5 is 2 weeks. Forecast Results then shows one forecast column for that period, and the planners use it too.', 'Empty the box (or type 0) and press Enter to go back to 3M / 6M / 12M.')],
+        [/setPlannerCustomMonths/, () => B('Custom period', 'Type any number of months, up to 60. 0.25 is 1 week and 0.5 is 2 weeks.', 'Empty the box to go back to the last 3M / 6M / 12M used.')],
         [/wsSetPct|setContainerPct|onIncreaseChanged/, () => B('Increase %', 'Lifts every forecast by a percentage — e.g. +10% if you expect 10% more demand. Applies to Forecast Results, Order Planner, Priority Lanes, Container Planner and the exports. Usage history is not changed.')],
         [/setDetailPct/, () => B('Increase % (this item)', 'Lifts this item’s custom forecast only.')],
         [/wsSetPlannerOpt\('period','(\w+)'\)/, m => B('Period — ' + m[1], 'Order Planner only: show the order rate per week or per month.')],
@@ -8223,6 +8251,19 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
         [/openAdvModal/, () => B('Advanced Forecast Methods', 'Opens every forecast method side by side for this item, so you can see which fits its history best.')],
         [/toggleDetailMax/, () => B('Full screen', 'Makes the item window fill the screen. Click again to restore.')],
         [/clearVendor/, () => B('Clear vendor', 'Removes the vendor filter (all vendors). Deleting the text does the same.')],
+        [/iccSelectShown/, () => B('Select all', 'Ticks every category in the list below. After a search it ticks only the ones found.')],
+        [/iccClear/, () => B('Clear', 'Unticks every category, so all items show again.')],
+        [/iccClose/, (m, el) => /done/i.test(el.textContent || '') ? B('Done', 'Closes the list and keeps your ticks. They already apply as you tick.') : B('Close', 'Closes this window. Your ticks are kept.')],
+        [/pairClear/, () => B('Clear', 'Unticks everything in this list. The Location filter comes back when neither Replenishment nor Reorder policy is ticked.')],
+        [/STOCKVAL\.close/, () => B('Close', 'Closes this window.')],
+        [/STOCKVAL\.show/, () => B('Account on the chart', 'Choose the total or one stock account for the chart and the month-by-month table. Clicking a row in the table above does the same.')],
+        [/STOCKVAL\.load/, () => B('Try again', 'Reads the stock accounts from Wiise again.')],
+        [/openOrderPlanner/, () => B('Order Planner', 'What to order, from whom and how fast, net of stock and open orders. Opens in its own window.')],
+        // Procurement tabs
+        [/wsSelectTab\('p_(\w+)'\)/, m => PROC_TABS[m[1]] || null],
+        [/PROC\.set\('(\w+)',\s*'?([\w ]+)'?\)/, m => { const h = PROC_CHIPS[m[1]]; return h ? (h[m[2]] || h['*'] || null) : null; }],
+        [/PROC\.more/, () => B('Show more', 'Adds the next rows to the table.')],
+        [/PROC\.closeVendor/, () => B('All vendors', 'Back to the list of every vendor.')],
         [/closeDetail|closeAdvModal|closeWsMsg/, () => B('Close', 'Closes this window.')],
     ];
 
@@ -8231,11 +8272,21 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
         dateFrom: B('Date From', 'Start of the usage history used for averages and forecasts. Press Apply after changing it.'),
         dateTo: B('Date To', 'End of the usage history used for averages and forecasts. Press Apply after changing it.'),
         searchInput: B('Search', 'Type part of an item code or description. A list of every match appears — ↑↓ to move, Enter or click to pick one item. Filters every tab.'),
-        vendorSearchInput: B('Vendor', 'Pick one vendor to see only their items (and to use the Container Planner). Delete the text to show all vendors again.'),
+        vendorSearchInput: B('Vendor', 'Pick one vendor to see only their items (and to use the Container Planner). Delete the text to show all vendors again.', 'Purchase Orders and Back Orders go by the vendor on the purchase order. Back order lines with no purchase order yet, and all other tabs, go by the vendor on the Wiise item card.'),
         pageSize: B('Show', 'How many rows per page on Forecast Results, and how many cards per lane on Priority Lanes.'),
         fastLookupBtn: B('Fast lookup', 'Opens a ready-made snapshot of Wiise data captured automatically three times a day (morning, midday, evening) — loads in seconds instead of a full login. The menu shows when each was captured.'),
         detailListSearch: B('Search items', 'Find another item to open in this window.'),
-        detailCustomMonths: B('Forecast Months', 'Any number of months (decimals allowed) for this item’s custom forecast.'),
+        detailCustomMonths: B('Forecast Months', 'Any number of months (decimals allowed) for this item’s custom forecast. 0.25 is 1 week and 0.5 is 2 weeks.'),
+        containerCustomMonths: B('Custom Months', 'Any number of months for the container plan. 0.25 is 1 week and 0.5 is 2 weeks.'),
+        polHideOrderRow: B('Hide “Order” items', 'Only counts when no policy is ticked. ON: items with Reordering Policy = Order (back-to-back specials we never stock) are hidden unless they have an open sales order. OFF: they all show.'),
+        iccSearch: B('Search categories', 'Type part of a category code or name to shorten the list.'),
+        iccCount: B('Ticked categories', 'How many categories are ticked, and how many items the tool shows because of them.'),
+        iccWhere: B('Item counts', 'The numbers beside the categories follow the Location filter and your other filters.'),
+        stockValAsOf: B('As of', 'When these figures were read from Wiise: the time of the snapshot, or live.'),
+        stockValMonth: B('Compare with', 'Pick a month end. The table then shows the value at the end of that month against now.'),
+        stockValDate: B('Compare with a date', 'Pick any single day since Wiise went live. The table shows the value at the end of that day against now.'),
+        stockValChart: B('Stock value over time', 'The value at the end of each day. Dots are month ends. Move along the line to read a day.', 'The scale does not start at $0, so the ups and downs are easier to see.'),
+        busyDetail: B('What is loading', 'The step being downloaded now. Wiise sends some lists in one block, so a step can go a minute or two without news; the seconds show it is still working.', 'If Wiise does not answer within 4 minutes the tool tries once more, then stops with a message.'),
         detailPctInput: B('Increase %', 'Lifts this item’s custom forecast only.'),
         wsToggleWrap: null, helpBtn: null,
     };
@@ -8244,7 +8295,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
         [/^date from/i, IDS.dateFrom], [/^date to/i, IDS.dateTo],
         [/^location:?$/i, B('Location', 'Pick branches to see their usage, stock, orders and min/max only. All = company-wide.')],
         [/^method:?$/i, B('Method', 'How the forecast is worked out from the usage history. Hover each method for details.')],
-        [/^forecast period:?$/i, B('Forecast Period', 'How many months ahead to plan for (3, 6, 12 or type your own). Increase % sits next to it.')],
+        [/^forecast period:?$/i, B('Forecast Period', 'How many months ahead to plan for (3, 6, 12 or type your own: 0.25 is 1 week, 0.5 is 2 weeks). Empty the box to go back to 3M / 6M / 12M. Increase % sits next to it.')],
         [/^period:?$/i, B('Period', 'Order Planner only: show the order rate per week or per month.')],
         [/^group by:?$/i, B('Group by', 'Order Planner only: one tile per vendor, or one list of items.')],
         [/^show:?$/i, IDS.pageSize], [/^search:?$/i, IDS.searchInput], [/^vendor:?$/i, IDS.vendorSearchInput],
@@ -8255,6 +8306,11 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
         ['#itemSuggest', B('Search matches', 'Every item matching what you typed. ↑↓ to move, Enter or click to pick.')],
         ['#detailModal', B('Item window', 'Everything about one item: history, forecasts, stock and orders. Hover any number or heading for details.')],
         ['#advModal', B('Advanced Forecast Methods', 'Every forecast method side by side for this item.')],
+        ['#replMenu', B('Tick list', 'Tick one or more lines. Each line is a setting from the Wiise stockkeeping unit at one branch.', 'The Location filter is off while anything is ticked.')],
+        ['#iccModal', B('Item Category Codes', 'Every category code in Wiise. Tick the ones you want and the whole tool shows only those items.', 'Works together with the Location filter. Your ticks are remembered in this browser until you change them.')],
+        ['#stockValModal', B('Stock on hand', 'The dollar value of the Wiise stock accounts 1300 to 1350, now and back to the day Wiise went live.', 'The Location, Vendor and I.C.C filters do not change it.')],
+        ['#busyWrap', B('Loading', 'The tool is reading data. The bar moves as each step finishes.')],
+        ['#wsContainerHint, #containerSection', B('Container Planner', 'Pick a vendor, then see how the order fits into shipping containers.')],
         ['#plannerContent', B('Order Planner', 'Items or vendors that need ordering for the Forecast Period, after stock and open orders.')],
         ['#containerContent', B('Container plan', 'This vendor’s order, line by line, with cubic metres per line.')],
         ['#wsPredictedHost', COL.monthsCovered],
@@ -8298,6 +8354,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
         return h;
     }
     function thHelp(th) {
+        if (th.dataset.help) return th.dataset.help;
         const oc = th.getAttribute('onclick') || '';
         for (const [re, fn] of ACTIONS) {
             const m = oc.match(re);

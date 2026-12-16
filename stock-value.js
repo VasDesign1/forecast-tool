@@ -81,9 +81,26 @@ const STOCKVAL = (function () {
         if (isOpen()) draw();
     }
 
+    // Shown while the ? button is on
+    const HELP = {
+        cmp: {
+            no: ["Account", "The stock account number in the Wiise General Ledger."],
+            name: ["Name", "The account name in Wiise. Click a row to show that account on the chart."],
+            then: ["Value then", "The value at the end of the day picked in Compare with."],
+            now: ["Now", "The balance of the account in Wiise when the figures were read. It includes entries already posted with a later date."],
+            ch: ["Change $", "Now less the value then. A plus means more money in stock."],
+            p: ["Change %", "The change as a percentage of the value then."],
+        },
+        mon: {
+            date: ["Month", "The value at the end of each month since Wiise went live, plus now."],
+            v: ["Stock value", "The value of the total, or of the account chosen above the chart."],
+            ch: ["Change $", "The difference from the month before."],
+            p: ["Change %", "The difference from the month before, as a percentage."],
+        },
+    };
     function th(tbl, k, label, num) {
         const s = sort[tbl];
-        return '<th onclick="STOCKVAL.sortBy(\'' + tbl + "','" + k + '\')" style="position:sticky;top:0;z-index:1;cursor:pointer;padding:7px 10px;white-space:nowrap;text-align:' + (num ? "right" : "left") + ';">'
+        return '<th data-help="' + escAttr("<strong>" + HELP[tbl][k][0] + "</strong>" + HELP[tbl][k][1] + "<em>Click to sort.</em>") + '" onclick="STOCKVAL.sortBy(\'' + tbl + "','" + k + '\')" style="position:sticky;top:0;z-index:1;cursor:pointer;padding:7px 10px;white-space:nowrap;text-align:' + (num ? "right" : "left") + ';">'
             + label + (s.k === k ? (s.d > 0 ? " &#9650;" : " &#9660;") : "") + "</th>";
     }
     function sortBy(tbl, k) {
@@ -115,7 +132,7 @@ const STOCKVAL = (function () {
         const t1 = sum(now), t0 = then ? sum(then) : null;
 
         let h = '<div style="display:flex;align-items:flex-end;gap:26px;flex-wrap:wrap;margin-bottom:14px;">'
-            + '<div><div style="font-size:12px;color:#666;">Total stock on hand now</div><div style="font-size:30px;font-weight:700;color:#1a237e;line-height:1.2;" title="' + escAttr("$" + t1.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })) + '">' + money(t1) + "</div></div>";
+            + '<div data-help="' + escAttr("<strong>Total stock on hand now</strong>All the stock accounts below added together, from the Wiise General Ledger.") + '"><div style="font-size:12px;color:#666;">Total stock on hand now</div><div style="font-size:30px;font-weight:700;color:#1a237e;line-height:1.2;" title="' + escAttr("$" + t1.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })) + '">' + money(t1) + "</div></div>";
         if (H) {
             h += '<div style="font-size:13px;color:#555;padding-bottom:5px;">' + (Math.round(t1 - t0) === 0 ? "No change" : change(t1 - t0) + " (" + pctText(pct(t0, t1)) + ")") + " since " + nice(past) + "</div>"
                 + '<div style="margin-left:auto;display:flex;align-items:center;gap:8px;font-size:12.5px;flex-wrap:wrap;"><span style="color:#555;">Compare with</span>'

@@ -107,7 +107,7 @@ const PROC = (function () {
     function wiiseLink(no) {
         if (!no || /^PO-DEMO-/.test(no)) return "";
         const url = "https://businesscentral.dynamics.com/" + BC_CONFIG.tenantId + "/" + BC_CONFIG.environment + "?page=50&filter=" + encodeURIComponent("'No.' IS '" + no + "'");
-        return ' <a href="' + escAttr(url) + '" target="_blank" rel="noopener" title="Open ' + escAttr(no) + ' in Wiise" onclick="event.stopPropagation()" style="text-decoration:none;font-size:11px;opacity:0.7;">&#8599;</a>';
+        return ' <a href="' + escAttr(url) + '" target="_blank" rel="noopener"' + H("Open in Wiise", "Opens this purchase order in Wiise, in a new tab.") + ' title="Open ' + escAttr(no) + ' in Wiise" onclick="event.stopPropagation()" style="text-decoration:none;font-size:11px;opacity:0.7;">&#8599;</a>';
     }
     function descCell(t) { return '<span class="proc-desc" title="' + escAttr(t || "") + '">' + esc(t || "") + "</span>"; }
 
@@ -989,15 +989,15 @@ const PROC = (function () {
     const BACK_COLS = [
         { k: "rank", t: "Status", h: "NO PO: nothing on order covers this line. PO TOO SMALL: open orders cover only part of it. PO OVERDUE: the covering order's expected date has passed. LATE FOR CUSTOMER: the order lands after the customer's shipment date. ON ORDER: covered in time.", f: function (r) { return badge(r.status, BACK_COLOR[r.status]); }, csv: function (r) { return r.status; } },
         { k: "so", t: "Sales Order", h: "The sales order waiting on stock." },
-        { k: "cust", t: "Customer", f: function (r) { return descCell(r.cust); } },
+        { k: "cust", t: "Customer", h: "The customer on the sales order.", f: function (r) { return descCell(r.cust); } },
         { k: "item", t: "Item", f: function (r) { return itemLink(r.item); } },
         { k: "desc", t: "Description", f: function (r) { return descCell(r.desc); } },
-        { k: "loc", t: "Branch", f: function (r) { return esc(locShort(r.loc)); } },
+        { k: "loc", t: "Branch", h: "The branch the sales order ships from. Only stock and purchase orders of this branch are counted.", f: function (r) { return esc(locShort(r.loc)); } },
         { k: "ship", t: "Ship Date", h: "Shipment date on the sales order line.", f: function (r) { return dmy(r.ship); } },
         { k: "out", t: "Ordered", n: 1, h: "Quantity still to ship on this line." },
         { k: "short", t: "Short", n: 1, h: "How much of the line stock on hand cannot fill, after earlier sales orders took their share.", f: function (r) { return '<strong style="color:#c62828;">' + qty(r.short) + "</strong>"; } },
         { k: "po", t: "Covered By PO", h: "The purchase order that fills the shortfall, taking open orders in date order." },
-        { k: "poExp", t: "PO Expected", f: function (r) { return dmy(r.poExp); } },
+        { k: "poExp", t: "PO Expected", h: "The expected receipt date on that purchase order.", f: function (r) { return dmy(r.poExp); } },
         { k: "wait", t: "Days After Ship Date", n: 1, h: "How many days after the customer's shipment date the purchase order is expected. Zero or less means it lands in time.", f: function (r) { return r.wait == null ? "-" : (r.wait > 0 ? "+" + r.wait : String(r.wait)); } },
         { k: "vl", t: "Vendor", h: "The vendor on the covering purchase order. With no purchase order yet, the item's normal vendor from its Wiise item card. The Vendor filter follows this column." },
     ];
@@ -1170,17 +1170,17 @@ const PROC = (function () {
         { k: "item", t: "Item", f: function (r) { return itemLink(r.item); } },
         { k: "desc", t: "Description", f: function (r) { return descCell(r.desc); } },
         { k: "from", t: "From", h: "The branch holding more than it needs.", f: function (r) { return "<strong>" + esc(locShort(r.from)) + "</strong>"; } },
-        { k: "fromInv", t: "From On Hand", n: 1 },
+        { k: "fromInv", t: "From On Hand", n: 1, h: "Stock on hand at the sending branch." },
         { k: "fromKeep", t: "From Keeps", n: 1, h: "What the sending branch holds on to: its Max when one is set, otherwise the larger of its Min and six months of its own usage." },
         { k: "spare", t: "Spare", n: 1, h: "Stock on hand at the sending branch, less its sales orders, less what it keeps." },
         { k: "to", t: "To", h: "The branch that is short.", f: function (r) { return "<strong>" + esc(locShort(r.to)) + "</strong>"; } },
-        { k: "toInv", t: "To On Hand", n: 1 },
+        { k: "toInv", t: "To On Hand", n: 1, h: "Stock on hand at the receiving branch." },
         { k: "toMin", t: "To Min", n: 1, h: "Reorder point at the receiving branch." },
         { k: "short", t: "Short By", n: 1, h: "How far the receiving branch's stock position (on hand − sales orders + purchase orders + transfers already coming) is below its Min." },
         { k: "tin", t: "In Transit", n: 1, h: "Already on an open transfer order to the receiving branch. This is counted before a shortage is called." },
         { k: "move", t: "Transfer Qty", n: 1, h: "Suggested quantity to move.", f: function (r) { return '<strong style="color:#1565c0;">' + qty(r.move) + "</strong>"; } },
         { k: "val", t: "Purchase Avoided", n: 1, h: "Transfer quantity at unit cost: what would otherwise be bought.", f: function (r) { return r.val ? money(r.val) : "-"; } },
-        { k: "why", t: "Reason" },
+        { k: "why", t: "Reason", h: "Why the receiving branch counts as short: below its Min, or under one month of usage when it has no Min." },
     ];
     function tabTransfer() {
         if (!locData || !locData.inv) return shell("Branch Transfers", "", "", note("<strong>Branch stock is not loaded.</strong> This tab needs stock per branch, which comes with a snapshot or a live load.", true));
@@ -1245,7 +1245,7 @@ const PROC = (function () {
         { k: "item", t: "Item", f: function (r) { return itemLink(r.item); } },
         { k: "desc", t: "Description", f: function (r) { return descCell(r.desc); } },
         { k: "vl", t: "Vendor" },
-        { k: "loc", t: "Branch", f: function (r) { return esc(locShort(r.loc)); } },
+        { k: "loc", t: "Branch", h: "The branch these levels belong to.", f: function (r) { return esc(locShort(r.loc)); } },
         { k: "avg", t: "Use / Month", n: 1, h: "Average monthly usage at this branch over the date range." },
         { k: "sold", t: "Months Used", n: 1, h: "How many months in the date range had usage at this branch." },
         { k: "lead", t: "Lead (Days)", n: 1, h: "Lead time used for the suggestion." },
@@ -1347,7 +1347,7 @@ const PROC = (function () {
     const V_COLS = [
         { k: "vl", t: "Vendor", h: "Click a vendor for their open orders, price changes and receipts.", f: function (r) { return '<a href="#" onclick="PROC.openVendor(\'' + escAttr(r.vendor) + '\');return false;" style="color:#1a237e;font-weight:600;text-decoration:none;">' + esc(r.vl) + "</a>"; } },
         { k: "posN", t: "Open POs", n: 1, h: "Purchase orders with something still to arrive." },
-        { k: "lines", t: "Open Lines", n: 1 },
+        { k: "lines", t: "Open Lines", n: 1, h: "Purchase order lines still to arrive from this vendor." },
         { k: "val", t: "On Order", n: 1, h: "Cost of everything still to arrive from this vendor, before GST.", f: function (r) { return r.val ? money(r.val) : "-"; } },
         { k: "od", t: "Overdue Lines", n: 1, h: "Open lines past their expected receipt date.", f: function (r) { return r.od ? '<strong style="color:#c62828;">' + r.od + "</strong>" : "-"; } },
         { k: "worst", t: "Worst (Days Late)", n: 1, h: "The most overdue open line.", f: function (r) { return r.worst ? r.worst : "-"; } },
@@ -1487,7 +1487,7 @@ const PROC = (function () {
         { k: "inv", t: "On Hand", n: 1 },
         { k: "last", t: "Last Used", h: "The last month with usage in the loaded history.", f: function (r) { return r.last ? r.last.slice(5) + "/" + r.last.slice(0, 4) : '<span style="color:#888;">none in history</span>'; } },
         { k: "since", t: "Months Idle", n: 1, h: "Months since the last usage.", f: function (r) { return r.since === 999 ? "-" : r.since; }, csv: function (r) { return r.since === 999 ? "" : r.since; } },
-        { k: "monthly", t: "Use / Month", n: 1 },
+        { k: "monthly", t: "Use / Month", n: 1, h: "Average monthly usage over the date range at the top." },
         { k: "cover", t: "Cover (Months)", n: 1, h: "Stock on hand divided by monthly usage.", f: function (r) { return r.cover === 9999 ? "∞" : r.cover.toFixed(1); }, csv: function (r) { return r.cover === 9999 ? "" : r.cover.toFixed(1); } },
         { k: "max", t: "Max", n: 1 },
         { k: "excess", t: "Excess Qty", n: 1, h: "DEAD: everything on hand. SLOW: stock beyond 12 months of usage. OVER MAX: stock above the Max.", f: function (r) { return qty(Math.floor(r.excess)); } },
