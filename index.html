@@ -6117,8 +6117,12 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
             lanesShown = {};
             viewPages = {};
         }
+        // Emptying the custom months box (or typing 0) goes back to the last 3M/6M/12M used.
+        let plannerLastPreset = 6;
+        function customMonthsCleared(v) { return String(v).trim() === '' || parseFloat(v) === 0; }
         function setPlannerOpt(key, value) {
             plannerState[key] = key === 'months' ? parseFloat(value) : value;
+            if (key === 'months' && [3, 6, 12].indexOf(plannerState.months) !== -1) plannerLastPreset = plannerState.months;
             viewPages = {};
             if (key === 'group') { lanesOpenVendors.clear(); lanesShown = {}; }
             renderPlanner();
@@ -6127,6 +6131,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
         function setPlannerCustomMonths(v) {
             const n = parseFloat(v);   // decimals welcome: 7.6, 10.3, ... 0.25 = 1 week
             if (n >= 0.25 && n <= 60) setPlannerOpt('months', n);
+            else if (customMonthsCleared(v)) setPlannerOpt('months', plannerLastPreset);
         }
         function togglePlannerMax() {
             plannerState.maximized = !plannerState.maximized;
@@ -7519,6 +7524,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
         function wsSetCustomMonths(v) {
             const n = parseFloat(v);
             if (n >= 0.25) wsSetPlannerOpt('months', n);
+            else if (customMonthsCleared(v)) wsSetPlannerOpt('months', plannerLastPreset);
             else wsRenderFilterChips();
         }
         function wsSetPct(v) {
