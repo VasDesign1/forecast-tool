@@ -9,7 +9,7 @@
     <script id="xlsxStyleBoot">window.XLSX_STYLE = window.XLSX;</script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
     <script src="https://alcdn.msauth.net/browser/2.38.0/js/msal-browser.min.js"></script>
-    <script src="bc-fetchers.js?v=12"></script>
+    <script src="bc-fetchers.js?v=13"></script>
     <script src="procure.js?v=14"></script>
     <script src="stock-value.js?v=1"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -1890,6 +1890,8 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
             btn.textContent = "Connecting...";
             showBCProgressBar(true);
             showBusy("Loading live data from Wiise", "Connecting…");
+            startBCWaitClock();
+            bcResetItemPage();
 
             try {
                 // Step 1: Authenticate
@@ -1901,6 +1903,9 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
                 // Step 2: Fetch item ledger entries
                 updateBCProgressPercent(10);
                 updateBCProgress("Item Ledger Entries", "Starting...");
+                // The item list is the slow one: it downloads behind the ledger.
+                // A failure here is ignored, step 3 asks again.
+                bcGetItemPage().catch(function() {});
                 var ledger = await bcFetchLedgerEntries();
                 updateBCProgressPercent(50);
 
@@ -1940,6 +1945,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
                     await PROC.liveLoad();
                 }
 
+                stopBCWaitClock();
                 // Step 5: Feed into existing processing functions
                 updateBCStatus("Processing data...");
                 updateBCProgressPercent(95);
@@ -1994,6 +2000,9 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
                 btn.disabled = false;
                 hideBusy();
                 showBCProgressBar(false);
+            } finally {
+                stopBCWaitClock();
+                bcResetItemPage();   // the next load reads fresh figures
             }
         }
 
@@ -2034,11 +2043,29 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
         }
 
         function updateBCProgress(label, detail) {
-            // While the loading card is up the same line is repeated on it.
-            if (busyIsOn()) setBusyDetail(label + ": " + detail);
-            var el = document.getElementById("bcProgressText");
-            if (el) el.textContent = label + ": " + detail;
+            bcWait.label = label; bcWait.detail = detail; bcWait.since = Date.now();
+            showBCProgressLine(label + ": " + detail);
         }
+        function showBCProgressLine(text) {
+            // While the loading card is up the same line is repeated on it.
+            if (busyIsOn()) setBusyDetail(text);
+            var el = document.getElementById("bcProgressText");
+            if (el) el.textContent = text;
+        }
+        // Wiise sends some lists in one block, so a step can go a minute or two
+        // without news: after 3 s the line counts the seconds, to show it is alive.
+        const bcWait = { label: "", detail: "", since: 0, timer: null };
+        function startBCWaitClock() {
+            stopBCWaitClock();
+            bcWait.label = "";
+            bcWait.timer = setInterval(function() {
+                const s = Math.round((Date.now() - bcWait.since) / 1000);
+                if (!bcWait.label || s < 3) return;
+                const got = /^starting/i.test(bcWait.detail) ? "" : bcWait.detail.replace(/\.+$/, "") + " · ";
+                showBCProgressLine(bcWait.label + ": " + got + "waiting for Wiise, " + (s < 60 ? s + " s" : Math.floor(s / 60) + " min " + (s % 60) + " s"));
+            }, 1000);
+        }
+        function stopBCWaitClock() { clearInterval(bcWait.timer); bcWait.timer = null; }
 
         function updateBCProgressPercent(pct) {
             if (busyIsOn()) setBusyProgress(pct / 100);   // card bar follows the same real steps

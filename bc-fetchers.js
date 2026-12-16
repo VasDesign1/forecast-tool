@@ -61,12 +61,33 @@ async function bcLooksTransient(resp) {
     try { const t = await resp.clone().text(); return /Internal_ServerError|try again later|intermittent/i.test(t); }
     catch (e) { return false; }
 }
+// Browser only: a request Wiise never answers is given up after 4 minutes and
+// tried once more, so a load can't wait forever. The slowest answer seen is
+// about 2 minutes (the item list). The snapshot robot keeps no limit.
+const BC_TIMEOUT_MS = typeof window === "undefined" ? 0 : 240000;
+async function bcFetchOnce(url, opts) {
+    if (!BC_TIMEOUT_MS) return fetch(url, opts);
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), BC_TIMEOUT_MS);
+    try {
+        const resp = await fetch(url, Object.assign({}, opts, { signal: ctl.signal }));
+        if (resp.status !== 200) return resp;
+        // Read the body here too, so the limit also covers an answer that stops half-way.
+        return new Response(await resp.arrayBuffer(), { status: 200, headers: { "Content-Type": resp.headers.get("Content-Type") || "application/json" } });
+    } catch (e) {
+        if (!ctl.signal.aborted) throw e;
+        const err = new Error("Wiise did not answer within " + Math.round(BC_TIMEOUT_MS / 60000) + " minutes. Please try again, or use Fast lookup.");
+        err.timedOut = true;
+        throw err;
+    } finally { clearTimeout(timer); }
+}
 async function bcFetchRetrying(url, opts) {
+    let timeouts = 0;
     for (let attempt = 0; ; attempt++) {
         let resp;
-        try { resp = await fetch(url, opts); }
+        try { resp = await bcFetchOnce(url, opts); }
         catch (e) {
-            if (attempt >= BC_RETRY_WAITS_MS.length) throw e;
+            if (attempt >= BC_RETRY_WAITS_MS.length || (e.timedOut && ++timeouts > 1)) throw e;
             console.warn("[BC] connection dropped (" + e.message + ") — retrying in " + (BC_RETRY_WAITS_MS[attempt] / 1000) + " s");
             await new Promise(r => setTimeout(r, BC_RETRY_WAITS_MS[attempt]));
             continue;
@@ -109,7 +130,7 @@ async function bcFetchAll(url, progressLabel) {
         page++;
         const data = await bcFetch(nextUrl);
         allRows = allRows.concat(data.value || []);
-        bcProgress(progressLabel, allRows.length + " rows (page " + page + ")...");
+        if (progressLabel) bcProgress(progressLabel, allRows.length + " rows (page " + page + ")...");
         nextUrl = data["@odata.nextLink"] || null;
     }
     return allRows;
@@ -293,10 +314,22 @@ async function bcFetchLedgerEntriesV4() {
 }
 
 // 2) Items with Order Quantities (via OData — exposes Qty on Sales/Purch Order fields)
-async function bcFetchItems() {
+// The Items page is slow (25 s to 2 minutes, all rows in one answer), and
+// stock, vendors and volumes all need it: it is read once and shared. A
+// failed read is forgotten, so the next caller tries again.
+let _bcItemPage = null;
+function bcResetItemPage() { _bcItemPage = null; }
+function bcGetItemPage() {
+    if (!_bcItemPage) {
+        const p = bcReadItemPage();
+        _bcItemPage = p;
+        p.catch(function() { if (_bcItemPage === p) _bcItemPage = null; });
+    }
+    return _bcItemPage;
+}
+async function bcReadItemPage() {
     var coName = encodeURIComponent(BC_CONFIG.companyName);
     // First fetch 1 item without $select to discover actual field names
-    bcStatus("Discovering item field names...");
     var sampleData = await bcFetch(
         BC_ODATA_URL + "/Company('" + coName + "')/Items?$top=1"
     );
@@ -337,11 +370,21 @@ async function bcFetchItems() {
     if (fPurch) selectFields.push(fPurch);
     if (fDesc) selectFields.push(fDesc);
     if (fCat) selectFields.push(fCat);
+    var fVendor = bcPickField(sampleFields, ["Vendor_No"]);
+    var fVol = bcPickField(sampleFields, ["Unit_Volume", "KBIZLCUnitVolume", "unitVolume"]);
+    if (fVendor) selectFields.push(fVendor);
+    if (fVol) selectFields.push(fVol);
 
+    // No progress label: this can run behind another step (see connectToWiise).
     var items = await bcFetchAll(
-        BC_ODATA_URL + "/Company('" + coName + "')/Items?$select=" + selectFields.join(","),
-        "Items"
-    );
+        BC_ODATA_URL + "/Company('" + coName + "')/Items?$select=" + selectFields.join(","), null);
+    console.log("Items page: " + items.length + " rows");
+    return { items: items, fNo: fNo, fInv: fInv, fSales: fSales, fPurch: fPurch, fDesc: fDesc, fCat: fCat, fVendor: fVendor, fVol: fVol };
+}
+async function bcFetchItems() {
+    var pg = await bcGetItemPage();
+    var items = pg.items, fNo = pg.fNo, fInv = pg.fInv, fSales = pg.fSales, fPurch = pg.fPurch, fDesc = pg.fDesc, fCat = pg.fCat;
+    bcProgress("Items", items.length + " rows");
     var cats = await bcFetchItemCategories(!fCat);
     var rows = [];
     for (var i = 0; i < items.length; i++) {
@@ -423,16 +466,15 @@ async function bcFetchVendors() {
     // not the historical Item Vendor Catalog. One row per item with a current vendor.
     var rows = [];
     try {
-        var itemsForVendor = await bcFetchAll(
-            BC_ODATA_URL + "/Company('" + coName + "')/Items?$select=No,Vendor_No",
-            "Item Vendors"
-        );
+        var pg = await bcGetItemPage();
+        if (!pg.fVendor) throw new Error("Items page has no Vendor_No field");
+        var itemsForVendor = pg.items;
         for (var j = 0; j < itemsForVendor.length; j++) {
             var it = itemsForVendor[j];
-            var vNo = it.Vendor_No;
+            var vNo = it[pg.fVendor];
             if (!vNo) continue;
             rows.push({
-                "No.":          it.No,
+                "No.":          it[pg.fNo],
                 "Vendor No.":   vNo,
                 "Vendor Name":  nameMap[vNo] || "",
             });
@@ -742,12 +784,9 @@ async function bcFetchItemUom() {
 
     // Unit_Volume on the item card: fills items the UOM page left without cubage.
     try {
-        const sample = await bcFetch(BC_ODATA_URL + "/Company('" + coName + "')/Items?$top=1");
-        const fields = (sample.value && sample.value[0]) ? Object.keys(sample.value[0]) : [];
-        const fNo = bcPickField(fields, ["No"]);
-        const fVol = bcPickField(fields, ["Unit_Volume", "KBIZLCUnitVolume", "unitVolume"]);
-        if (!fNo || !fVol) throw new Error("Items page has no Unit_Volume field");
-        const rows = await bcFetchAll(BC_ODATA_URL + "/Company('" + coName + "')/Items?$select=" + fNo + "," + fVol, "Item volumes");
+        const pg = await bcGetItemPage();
+        const fNo = pg.fNo, fVol = pg.fVol, rows = pg.items;
+        if (!fVol) throw new Error("Items page has no Unit_Volume field");
         let added = 0;
         for (const r of rows) {
             const item = String(r[fNo] || "").trim();
@@ -969,7 +1008,7 @@ if (typeof module !== "undefined" && module.exports) {
     module.exports = {
         BC_CONFIG, BC_TENANT_DOMAIN, BC_API_BASE, BC_API_URL, BC_ODATA_URL, SP_CONFIG, GRAPH_SCOPES,
         WIISE_LEDGER_FROM,
-        bcFetch, bcFetchAll, bcGetCompanyId, bcResetCompanyId,
+        bcFetch, bcFetchAll, bcGetCompanyId, bcResetCompanyId, bcResetItemPage,
         bcFetchLedgerEntries, bcFetchItems, bcFetchVendors, bcFetchLocationData, bcFetchItemUom, bcFetchProcurement, bcFetchStockValue,
     };
 }
