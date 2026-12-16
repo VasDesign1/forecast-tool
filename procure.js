@@ -973,7 +973,8 @@ const PROC = (function () {
                 else if (cover.exp && l[5] && cover.exp > l[5]) { status = "LATE FOR CUSTOMER"; rank = 3; }
                 else { status = "ON ORDER"; rank = 4; }
                 const vendor = cover ? cover.vendor : itemVendor(item);
-                if (!lineOK(item, loc) || !(vendorOK(vendor) || itemVendorOK(item))) continue;
+                // Vendor filter: who it was purchased from; the item card's vendor only counts when there is no PO yet.
+                if (!lineOK(item, loc) || !(cover ? vendorOK(vendor) : itemVendorOK(item))) continue;
                 const cust = (D.soHead && D.soHead[l[0]]) || l[1];
                 const d = desc(item);
                 if (special(item) || !match(item, d, l[0] + " " + cust)) continue;
@@ -998,7 +999,7 @@ const PROC = (function () {
         { k: "po", t: "Covered By PO", h: "The purchase order that fills the shortfall, taking open orders in date order." },
         { k: "poExp", t: "PO Expected", f: function (r) { return dmy(r.poExp); } },
         { k: "wait", t: "Days After Ship Date", n: 1, h: "How many days after the customer's shipment date the purchase order is expected. Zero or less means it lands in time.", f: function (r) { return r.wait == null ? "-" : (r.wait > 0 ? "+" + r.wait : String(r.wait)); } },
-        { k: "vl", t: "Vendor" },
+        { k: "vl", t: "Vendor", h: "The vendor on the covering purchase order. With no purchase order yet, the item's normal vendor from its Wiise item card. The Vendor filter follows this column." },
     ];
     function tabBack() {
         const miss = missing("so", "Open sales order lines");
