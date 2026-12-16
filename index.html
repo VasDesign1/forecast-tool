@@ -9,8 +9,9 @@
     <script id="xlsxStyleBoot">window.XLSX_STYLE = window.XLSX;</script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
     <script src="https://alcdn.msauth.net/browser/2.38.0/js/msal-browser.min.js"></script>
-    <script src="bc-fetchers.js?v=11"></script>
-    <script src="procure.js?v=13"></script>
+    <script src="bc-fetchers.js?v=12"></script>
+    <script src="procure.js?v=14"></script>
+    <script src="stock-value.js?v=1"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;500;600;700&family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600;700;900&family=JetBrains+Mono:wght@400;500;700&family=Space+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
@@ -473,19 +474,19 @@
         /* Connection panel + stats collapse behind the chevron — in BOTH layouts */
         #topPanel { display: none; }
         body.top-open #topPanel { display: block; }
-        /* Tab view filter layout - 12-col grid:
+        /* Tab view filter layout - 24-col grid:
            row 1: dates+apply/reset | location
            row 2: method | forecast period (+increase %) | period+group | show+chips
            row 3: search | vendor  */
-        body.ws-mode .cgrid { grid-template-columns: repeat(12, minmax(0, 1fr)); }
-        body.ws-mode #fgDates { grid-column: span 5; order: 1; }
-        body.ws-mode #fgLoc { grid-column: span 7; order: 2; }
-        body.ws-mode #fgMethod { grid-column: span 5; order: 3; }
-        body.ws-mode #fgHorizon { grid-column: span 7; order: 4; }
-        body.ws-mode #fgChips { grid-column: span 5; order: 5; }
-        body.ws-mode #fgShow { grid-column: span 7; order: 6; }
-        body.ws-mode #fgSearch { grid-column: span 5; order: 7; }
-        body.ws-mode #fgVendor { grid-column: span 7; order: 8; }
+        body.ws-mode .cgrid { grid-template-columns: repeat(24, minmax(0, 1fr)); }
+        body.ws-mode #fgDates { grid-column: span 11; order: 1; }
+        body.ws-mode #fgLoc { grid-column: span 13; order: 2; }
+        body.ws-mode #fgMethod { grid-column: span 11; order: 3; }
+        body.ws-mode #fgHorizon { grid-column: span 13; order: 4; }
+        body.ws-mode #fgChips { grid-column: span 11; order: 5; }
+        body.ws-mode #fgShow { grid-column: span 13; order: 6; }
+        body.ws-mode #fgSearch { grid-column: span 11; order: 7; }
+        body.ws-mode #fgVendor { grid-column: span 13; order: 8; }
         body.ws-mode .loc-btn { padding: 4px 10px !important; font-size: 11.5px !important; }
         body.ws-mode #containerSettingsPane { display: none !important; }
         body.ws-mode #containerSection { margin-top: 0 !important; }
@@ -519,6 +520,23 @@
         .ws-tab.active { background: #1a237e; color: white; border-color: #1a237e; }
         .ws-tab.disabled { opacity: 0.45; cursor: not-allowed; }
         .ws-tab:not(.active):not(.disabled):hover { border-color: #3f51b5; color: #3f51b5; }
+        /* One line for the whole bar, I.C.C included; tighter once counts show or the window is narrower */
+        #wsExtrasChips { gap: 5px !important; }
+        #wsExtrasChips button { padding-left: 7px !important; padding-right: 7px !important; font-size: 11.5px !important; white-space: nowrap; }
+        #wsExtrasChips.tight { gap: 3px !important; }
+        #wsExtrasChips.tight button { padding-left: 4px !important; padding-right: 4px !important; font-size: 11px !important; }
+        @media (max-width: 1600px) {
+            #wsExtrasChips { gap: 3px !important; }
+            #wsExtrasChips button { padding-left: 4px !important; padding-right: 4px !important; font-size: 11px !important; }
+            body.ws-mode #fgDates .btn { padding: 4px 7px !important; font-size: 11px !important; }
+            body.ws-mode #fgDates { gap: 4px; }
+            body.ws-mode #fgDates input[type="date"] { padding: 5px 2px !important; font-size: 11.5px !important; }
+        }
+        /* Forecast tabs and the export buttons share the first row, procurement tabs take the second */
+        #wsTabBtns { display: contents; }
+        #wsTabBtns > span { display: flex; gap: 8px; flex-wrap: wrap; order: 1; }
+        #wsTabBtns + span { order: 2; }
+        #wsTabBtns > span + span { order: 3; width: 100%; }
         body.ws-mode #wsTabs { margin-bottom: -1px; position: relative; z-index: 2; }
         body.ws-mode #wsTabs > span:last-child { margin-bottom: 7px; }
         body.ws-mode #fgMethod, body.ws-mode #fgHorizon, body.ws-mode #fgPG { flex-wrap: nowrap; }
@@ -1358,6 +1376,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
                     <input type="date" id="dateTo" style="padding:7px 10px;border:1px solid #ddd;border-radius:6px;font-size:13px;">
                     <button class="btn btn-primary" onclick="applyDateRange()" style="padding:7px 14px;">Apply</button>
                     <button class="btn btn-outline" onclick="resetDateRange()" style="padding:7px 14px;">Reset</button>
+                    <button class="btn btn-outline" id="stockValBtn" onclick="STOCKVAL.open()" style="padding:7px 14px;white-space:nowrap;">Stock on hand</button>
                 </div>
                 <div class="fgroup" id="fgLoc">
                     <label>Location:</label>
@@ -1413,7 +1432,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
 
         <!-- Tab view: tab strip between filters and content -->
         <div id="wsTabs" style="display:none;align-items:center;gap:8px;flex-wrap:wrap;">
-            <span id="wsTabBtns" style="display:flex;gap:8px;flex-wrap:wrap;"></span>
+            <span id="wsTabBtns"></span>
             <span style="margin-left:auto;display:flex;gap:8px;">
                 <button class="btn btn-outline" id="wsPreparePoBtn" onclick="PROC.poButton()" style="display:none;padding:8px 14px;font-weight:700;" data-help="&lt;strong&gt;Prepare PO / Approve PO&lt;/strong&gt;Prepare PO turns the list (Buy List or Container Planner) into an order form: tick lines, change quantities, add items. Approve PO then asks you to confirm and, if you say yes, creates the purchase order in Wiise (Open, not released).">Prepare PO</button>
                 <button class="btn btn-outline" id="wsExportCsvBtn" onclick="wsExportCSV()" style="padding:8px 14px;">Export to Excel</button>
@@ -1427,6 +1446,37 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
         <div id="wsContainerHint" class="table-container" style="display:none;padding:34px;text-align:center;color:#888;">
             <h3 style="color:#1a237e;margin-bottom:8px;">Container Planner</h3>
             <p style="font-size:13px;">Pick a vendor in the <strong>Vendor</strong> filter above to build a container plan (needs items with cubage data).</p>
+        </div>
+        <!-- Item Category Codes (I.C.C button) -->
+        <div class="modal-overlay" id="iccModal" style="z-index:11000;" onmousedown="this._t=event.target" onmouseup="if(event.target===this&&this._t===this)iccClose()">
+            <div style="background:white;border-radius:12px;padding:20px 24px;width:860px;max-width:94vw;max-height:86vh;display:flex;flex-direction:column;box-shadow:0 10px 40px rgba(0,0,0,0.3);">
+                <div style="display:flex;align-items:center;gap:12px;margin-bottom:12px;">
+                    <h3 style="color:#1a237e;font-size:17px;margin:0;">Item Category Codes</h3>
+                    <span id="iccCount" style="font-size:12px;color:#666;"></span>
+                    <button type="button" aria-label="Close" onclick="iccClose()" style="margin-left:auto;background:none;border:none;font-size:24px;line-height:1;color:#888;cursor:pointer;">&times;</button>
+                </div>
+                <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px;">
+                    <input type="text" id="iccSearch" placeholder="Search by code or name..." autocomplete="off" oninput="iccQ=this.value;iccRenderList()" style="flex:1;min-width:0;padding:8px 10px;border:1px solid #ddd;border-radius:6px;font-size:13px;">
+                    <button type="button" class="btn btn-outline" style="padding:7px 12px;font-size:12px;" onclick="iccSelectShown()">Select all</button>
+                    <button type="button" class="btn btn-outline" style="padding:7px 12px;font-size:12px;" onclick="iccClear()">Clear</button>
+                </div>
+                <div id="iccList" style="overflow-y:auto;flex:1;min-height:120px;display:grid;grid-template-columns:repeat(auto-fill,minmax(245px,1fr));gap:2px 14px;align-content:start;font-size:12.5px;"></div>
+                <div style="display:flex;align-items:center;gap:12px;margin-top:12px;">
+                    <span id="iccWhere" style="font-size:11.5px;color:#777;"></span>
+                    <button type="button" class="btn btn-primary" style="margin-left:auto;padding:8px 22px;" onclick="iccClose()">Done</button>
+                </div>
+            </div>
+        </div>
+        <!-- Stock on hand in dollars (stock-value.js) -->
+        <div class="modal-overlay" id="stockValModal" style="z-index:11000;" onmousedown="this._t=event.target" onmouseup="if(event.target===this&&this._t===this)STOCKVAL.close()">
+            <div style="background:white;border-radius:12px;padding:20px 24px;width:900px;max-width:94vw;max-height:90vh;display:flex;flex-direction:column;box-shadow:0 10px 40px rgba(0,0,0,0.3);">
+                <div style="display:flex;align-items:center;gap:12px;margin-bottom:10px;">
+                    <h3 style="color:#1a237e;font-size:17px;margin:0;">Stock on hand</h3>
+                    <span id="stockValAsOf" style="font-size:12px;color:#666;"></span>
+                    <button type="button" aria-label="Close" onclick="STOCKVAL.close()" style="margin-left:auto;background:none;border:none;font-size:24px;line-height:1;color:#888;cursor:pointer;">&times;</button>
+                </div>
+                <div id="stockValBody" style="overflow-y:auto;flex:1;min-height:0;"></div>
+            </div>
         </div>
         <!-- Styled message popup (replaces browser alerts in tab view flows) -->
         <div class="modal-overlay" id="wsMsgModal" style="z-index:12000;" onmousedown="this._t=event.target" onmouseup="if(event.target===this&&this._t===this)closeWsMsg()">
@@ -1792,11 +1842,15 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
                     const bi = Math.floor(rnd() * 300); inv[no][l] = bi; totInv += bi;
                     const bs = Math.floor(rnd() * 80); if (bs) { so[no][l] = bs; totSo += bs; }
                     const bp = Math.floor(rnd() * 120); if (bp) { po[no][l] = bp; totPo += bp; }
-                    if (sku[no] && rnd() < 0.8) sku[no][l] = { min: Math.floor(rnd() * 50) + 5, max: Math.floor(rnd() * 200) + 60, rep: (i % 3 === 0 ? 'Assembly' : 'Purchase') };
+                    if (sku[no] && rnd() < 0.8) sku[no][l] = { min: Math.floor(rnd() * 50) + 5, max: Math.floor(rnd() * 200) + 60, rep: (i % 3 === 0 ? 'Assembly' : 'Purchase'),
+                        pn: ['Maximum Qty.', 'Fixed Reorder Qty.', 'Order', 'Lot-for-Lot', ''][(i + dLocs.indexOf(l)) % 5] };
+                    if (sku[no] && sku[no][l] && sku[no][l].pn === 'Order') sku[no][l].pol = 1;
                 }
-                items.push({ 'No.': no, 'Inventory': totInv, 'Qty on Sales Order': totSo, 'Qty on Purch. Order': totPo, 'Description': desc });
+                items.push({ 'No.': no, 'Item Category Code': i % 11 === 0 ? '' : kinds[i % 5].split(' ')[0].toUpperCase(), 'Inventory': totInv, 'Qty on Sales Order': totSo, 'Qty on Purch. Order': totPo, 'Description': desc });
             }
             locData = { inv: inv, so: so, po: po, sku: sku, diagnostics: { demo: true } };
+            applyItemCategories({ rows: items, categories: kinds.map(k => [k.split(' ')[0].toUpperCase(), k]).concat([['UNUSED', 'Nothing in it']]) });
+            STOCKVAL.loadDemo();
             wiiseLedgerCache = { rows: ledger, mapping: CANON_LEDGER_MAPPING };
             applyLedgerRows();
             processOrderWithMapping(items, { itemNo: 'No.', salesQty: 'Qty on Sales Order', purchQty: 'Qty on Purch. Order', availInv: 'Inventory', desc: 'Description' });
@@ -1895,6 +1949,8 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
                 // Cache the Wiise ledger, then render it (merged with old
                 // NAV data when the tick box is on).
                 applyWiiseUom(uom);
+                applyItemCategories(items);
+                STOCKVAL.setData(null, '');   // read from Wiise when its button is opened
                 wiiseLedgerCache = ledger;
                 await ensureNavSafe();
                 applyLedgerRows();
@@ -2928,7 +2984,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
                 locHtml += '<button class="loc-btn" data-loc="' + escAttr(loc) + '" onclick="toggleLocation(this)">' + esc(locShort(loc)) + '</button>';
             });
             locContainer.innerHTML = locHtml;
-            replSyncLocs();   // Replenishment filter in use: its branches stay selected
+            replSyncLocs();   // Replenishment / Reorder policy filter in use: its branches stay selected
 
             currentPage = 1;
             applyFilters();
@@ -3189,7 +3245,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
 
         // ---- Location Toggle ----
         function toggleLocation(btn) {
-            if (replActive()) return;   // the Replenishment filter picks the branches while it is in use
+            if (replActive()) return;   // the Replenishment / Reorder policy filter picks the branches while in use
             const loc = btn.dataset.loc;
             if (loc === 'all') {
                 // Click All = deselect everything, show all
@@ -3402,7 +3458,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
             return false;
         }
         function hiddenByReorderPolicy(itemNo) {
-            if (!hideReorderPolicyItems || !isPolicyOrderItem(itemNo)) return false;
+            if (!hideReorderPolicyItems || pairSel.pol.length || !isPolicyOrderItem(itemNo)) return false;
             return !((getScopedOrderData(itemNo).salesQty || 0) > 0);   // keep only when a customer SO exists
         }
         function toggleReorderPolicy() {
@@ -3417,13 +3473,13 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
             applyFilters();
             if (document.getElementById('plannerModal').classList.contains('active')) renderPlanner();
         }
-        function applyFilters(showSuggest) {
+        // Every item filter except the category one (the I.C.C window counts items with this)
+        function itemFilter() {
             const search = document.getElementById('searchInput').value.toLowerCase().trim();
             const exact = !!itemSearchExact && search === itemSearchExact;
             const vendor = selectedVendor;
             const locs = selectedLocations;
-
-            filteredData = allData.filter(item => {
+            return (item) => {
                 if (!includeSpecialItems && isSpecialItem(item.item_no)) return false;
                 if (hiddenByReorderPolicy(item.item_no)) return false;
                 if (!replMatch(item.item_no)) return false;
@@ -3447,7 +3503,13 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
                     if (!itemVendors.includes(vendor)) return false;
                 }
                 return true;
-            });
+            };
+        }
+        function applyFilters(showSuggest) {
+            const search = document.getElementById('searchInput').value.toLowerCase().trim();
+            const exact = !!itemSearchExact && search === itemSearchExact;
+            const pass = itemFilter();
+            filteredData = allData.filter(item => iccMatch(item.item_no) && pass(item));
 
             sortData();
             containerPlanDirty = true;
@@ -3786,64 +3848,82 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
             return { need, buy, mult };
         }
 
-        // ---- Replenishment filter (Tab view) ----
-        // Replenishment System comes from the stockkeeping units, one per item × branch.
-        // Ticked pairs ("Assembly|10") keep only the items set that way at that branch,
-        // and every figure is then for the matching branches of each item. The Location
-        // filter is switched off while anything is ticked.
-        let replSel = [];            // ticked "TYPE|branch" pairs
-        let replSet = {};
-        let replPrevLocs = null;     // Location choice handed back when the filter clears
-        let replOptCache = { src: undefined, list: [] };
-        function replActive() { return replSel.length > 0; }
-        function replOptions() {
-            const map = locData.sku;
-            if (replOptCache.src === map) return replOptCache.list;
-            const cnt = {};
+        // ---- Replenishment and Reorder policy filters (Tab view) ----
+        // Both come from the stockkeeping units, one value per item × branch. Ticked
+        // pairs ("Assembly|10", "Maximum Qty.|20") keep only the items set that way at
+        // that branch, and every figure is then for the matching branches of each item.
+        // With ticks in both, one branch has to match both. The Location filter is
+        // switched off while anything is ticked.
+        // The repl* functions below answer for the two filters together.
+        const PAIR_FILTERS = {
+            repl: { name: 'Replenishment', head: 'Replenishment system · branch', btn: 'replBtn', order: ['Purchase', 'Assembly'],
+                get: (u) => u.rep || null,
+                help: 'Tick one or more Replenishment System and branch pairs from the Wiise stockkeeping units. Only items set that way at that branch are shown, with figures for those branches.<em>The Location filter is switched off while anything is ticked. Nothing ticked: everything shows.</em>' },
+            pol: { name: 'Reorder policy', head: 'Reordering policy · branch', btn: 'polBtn', order: ['Fixed Reorder Qty.', 'Maximum Qty.', 'Order', 'Lot-for-Lot', 'Blank'],
+                get: (u) => u.pn === undefined ? null : (u.pn || 'Blank'),
+                help: 'Tick one or more Reordering Policy and branch pairs from the Wiise stockkeeping units. Only items set that way at that branch are shown, with figures for those branches.<em>The Location filter is switched off while anything is ticked. Nothing ticked: “Order” items (back-to-back specials we never stock) stay hidden unless they have an open sales order; the box at the bottom of the list switches that off.</em>' },
+        };
+        const pairSel = { repl: [], pol: [] };   // ticked "TYPE|branch" pairs
+        const pairSet = { repl: {}, pol: {} };
+        const pairOptCache = {};
+        let replPrevLocs = null;     // Location choice handed back when the filters clear
+        let pairMenuKind = '';
+        function replActive() { return pairSel.repl.length > 0 || pairSel.pol.length > 0; }
+        function replKey() { return pairSel.repl.join(',') + '/' + pairSel.pol.join(','); }
+        function pairOptions(kind) {
+            const map = locData.sku, c = pairOptCache[kind];
+            if (c && c.src === map) return c.list;
+            const f = PAIR_FILTERS[kind], cnt = {};
             if (map) for (const it in map) for (const l in map[it]) {
-                const t = map[it][l].rep;
+                const t = f.get(map[it][l]);
                 if (t) cnt[t + '|' + l] = (cnt[t + '|' + l] || 0) + 1;
             }
-            const rank = (t) => t === 'Purchase' ? 0 : t === 'Assembly' ? 1 : 2;
+            const rank = (t) => { const i = f.order.indexOf(t); return i === -1 ? f.order.length : i; };
             const list = Object.keys(cnt).map(k => {
                 const i = k.indexOf('|');
                 return { key: k, type: k.slice(0, i), loc: k.slice(i + 1), n: cnt[k] };
             }).sort((a, b) => (rank(a.type) - rank(b.type)) || a.type.localeCompare(b.type)
                 || (Number(a.loc) - Number(b.loc)) || a.loc.localeCompare(b.loc));
-            replOptCache = { src: map, list: list };
+            pairOptCache[kind] = { src: map, list: list };
             return list;
+        }
+        function pairHit(kind, unit, loc) {
+            return pairSel[kind].length === 0 || pairSet[kind][PAIR_FILTERS[kind].get(unit) + '|' + loc] === 1;
         }
         function replHas(itemNo, loc) {
             const b = locData.sku && locData.sku[itemNo];
-            const s = b && b[loc];
-            return !!(s && s.rep && replSet[s.rep + '|' + loc]);
+            const u = b && b[loc];
+            return !!u && pairHit('repl', u, loc) && pairHit('pol', u, loc);
         }
         function replMatch(itemNo) {
-            if (replSel.length === 0) return true;
+            if (!replActive()) return true;
             const b = locData.sku && locData.sku[itemNo];
             if (!b) return false;
-            for (const l in b) if (b[l].rep && replSet[b[l].rep + '|' + l]) return true;
+            for (const l in b) if (pairHit('repl', b[l], l) && pairHit('pol', b[l], l)) return true;
             return false;
         }
-        // The branches of this item that match a ticked pair (unchanged when the filter is off)
+        // The branches of this item that match the ticked pairs (unchanged when the filters are off)
         function replNarrow(itemNo, locs) {
-            if (replSel.length === 0 || !locs || locs.length === 0) return locs;
+            if (!replActive() || !locs || locs.length === 0) return locs;
             const n = locs.filter(l => replHas(itemNo, l));
             return n.length ? n : locs;
         }
         function replSyncLocs() {
-            if (replSel.length) {
-                const ok = {};
-                for (const o of replOptions()) ok[o.key] = 1;
-                replSel = replSel.filter(k => ok[k]);
+            for (const kind in pairSel) {
+                if (pairSel[kind].length) {
+                    const ok = {};
+                    for (const o of pairOptions(kind)) ok[o.key] = 1;
+                    pairSel[kind] = pairSel[kind].filter(k => ok[k]);
+                }
+                pairSet[kind] = {};
+                for (const k of pairSel[kind]) pairSet[kind][k] = 1;
             }
-            replSet = {};
-            for (const k of replSel) replSet[k] = 1;
-            if (replSel.length) {
+            const on = replActive();
+            if (on) {
                 if (replPrevLocs === null) replPrevLocs = selectedLocations.slice();
-                const u = [];
-                for (const k of replSel) { const l = k.slice(k.indexOf('|') + 1); if (u.indexOf(l) === -1) u.push(l); }
-                selectedLocations = u;
+                const branches = (kind) => Array.from(new Set(pairSel[kind].map(k => k.slice(k.indexOf('|') + 1))));
+                const r = branches('repl'), p = branches('pol');
+                selectedLocations = !p.length ? r : !r.length ? p : r.filter(l => p.indexOf(l) !== -1);
             } else if (replPrevLocs !== null) {
                 selectedLocations = replPrevLocs.filter(l => allLocationsList.indexOf(l) !== -1);
                 replPrevLocs = null;
@@ -3851,9 +3931,9 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
             syncLocButtons();
             const wrap = document.getElementById('locationToggles');
             if (wrap && wrap.style) {
-                wrap.style.opacity = replSel.length ? '0.4' : '';
-                wrap.style.pointerEvents = replSel.length ? 'none' : '';
-                wrap.title = replSel.length ? 'Switched off while the Replenishment filter is in use' : '';
+                wrap.style.opacity = on ? '0.4' : '';
+                wrap.style.pointerEvents = on ? 'none' : '';
+                wrap.title = on ? 'Switched off while the ' + ['repl', 'pol'].filter(k => pairSel[k].length).map(k => PAIR_FILTERS[k].name).join(' and ') + ' filter is in use' : '';
             }
         }
         function replApply() {
@@ -3861,41 +3941,37 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
             currentPage = 1;
             applyFilters();
             wsRenderExtras();
-            replRenderMenu();
+            pairRenderMenu();
         }
-        function replToggle(key) {
-            const i = replSel.indexOf(key);
-            if (i === -1) replSel.push(key); else replSel.splice(i, 1);
+        function pairToggle(kind, key) {
+            const i = pairSel[kind].indexOf(key);
+            if (i === -1) pairSel[kind].push(key); else pairSel[kind].splice(i, 1);
             replApply();
         }
-        function replClear() {
-            if (replSel.length === 0) return;
-            replSel = [];
+        function pairClear(kind) {
+            if (pairSel[kind].length === 0) return;
+            pairSel[kind] = [];
             replApply();
         }
-        function replLabel(o) { return o.type + ' – ' + locShort(o.loc); }
-        function replButtonHtml() {
-            const opts = replOptions();
-            const has = opts.length > 0;
-            const n = replSel.length;
-            const one = n === 1 ? opts.find(o => o.key === replSel[0]) : null;
-            const label = 'Replenishment' + (one ? ': ' + esc(replLabel(one)) : n ? ' (' + n + ')' : '') + ' &#x25BE;';
-            const tip = '<strong>Replenishment</strong>' + (has
-                ? 'Tick one or more Replenishment System and branch pairs from the Wiise stockkeeping units. Only items set that way at that branch are shown, with figures for those branches.<em>The Location filter is switched off while anything is ticked. Nothing ticked: everything shows.</em>'
-                : 'Not in this data yet. It arrives with the next snapshot, or straight away with Login &amp; Load All Data.');
-            const b = plannerChip(n > 0, 'replMenuToggle(event)', label)
-                .replace('<button ', '<button id="replBtn" data-tip="' + escAttr(tip) + '" ');
-            return '<span' + (has ? '' : ' title="Replenishment System is not in this data yet" style="opacity:0.45;pointer-events:none;"') + '>' + b + '</span>';
+        // A bar button that opens a list: lit while it filters; a count only, so the bar keeps one line
+        function filterButtonHtml(id, name, n, lit, onclick, tip, off) {
+            const b = plannerChip(lit, onclick, name + (n ? ' (' + n + ')' : '') + ' &#x25BE;')
+                .replace('<button ', '<button id="' + id + '" data-tip="' + escAttr('<strong>' + name + '</strong>' + (off ? 'Not in this data yet. It arrives with the next snapshot, or straight away with Login &amp; Load All Data.' : tip)) + '" ');
+            return '<span' + (off ? ' title="' + escAttr(name + ' is not in this data yet') + '" style="opacity:0.45;pointer-events:none;"' : '') + '>' + b + '</span>';
+        }
+        function pairButtonHtml(kind) {
+            const f = PAIR_FILTERS[kind], n = pairSel[kind].length;
+            return filterButtonHtml(f.btn, f.name, n, n > 0 || (kind === 'pol' && hideReorderPolicyItems), "pairMenuToggle('" + kind + "',event)", f.help, pairOptions(kind).length === 0);
         }
         function replMenuClose() {
             const m = document.getElementById('replMenu');
             if (m) m.hidden = true;
         }
-        function replMenuToggle(ev) {
+        function pairMenuToggle(kind, ev) {
             if (ev && ev.stopPropagation) ev.stopPropagation();
             let m = document.getElementById('replMenu');
-            if (m && !m.hidden) { m.hidden = true; return; }
-            const b = document.getElementById('replBtn');
+            if (m && !m.hidden && pairMenuKind === kind) { m.hidden = true; return; }
+            const b = document.getElementById(PAIR_FILTERS[kind].btn);
             if (!b) return;
             if (!m) {
                 m = document.createElement('div');
@@ -3905,33 +3981,115 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
                 document.addEventListener('click', replMenuClose);
                 window.addEventListener('resize', replMenuClose);
             }
+            pairMenuKind = kind;
             const r = b.getBoundingClientRect();
-            const left = Math.max(8, Math.min(r.left + window.scrollX, window.scrollX + document.documentElement.clientWidth - 270));
+            const left = Math.max(8, Math.min(r.left + window.scrollX, window.scrollX + document.documentElement.clientWidth - 320));
             // Written as one attribute so the themes' colour remaps still match it
             m.setAttribute('style', 'position:absolute;z-index:9000;left:' + Math.round(left) + 'px;top:' + Math.round(r.bottom + window.scrollY + 4) + 'px;'
                 + 'background:white;color:#333;border:1px solid #ccc;border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,0.2);'
-                + 'padding:8px 0;min-width:250px;max-height:60vh;overflow-y:auto;font-size:12.5px;');
-            replRenderMenu();
+                + 'padding:8px 0;min-width:250px;max-width:310px;max-height:60vh;overflow-y:auto;font-size:12.5px;');
             m.hidden = false;
+            pairRenderMenu();
+            m.scrollTop = 0;
         }
-        function replRenderMenu() {
+        function pairRenderMenu() {
             const m = document.getElementById('replMenu');
-            if (!m) return;
-            let h = '<div style="padding:2px 14px 6px;font-weight:700;color:#1a237e;">Replenishment system · branch</div>';
+            if (!m || m.hidden) return;
+            const kind = pairMenuKind, f = PAIR_FILTERS[kind];
+            const line = '<div style="border-top:1px solid #eee;margin:4px 0;"></div>';
+            let h = '<div style="padding:2px 14px 6px;font-weight:700;color:#1a237e;">' + f.head + '</div>';
             let last = null;
-            for (const o of replOptions()) {
-                if (last !== null && o.type !== last) h += '<div style="border-top:1px solid #eee;margin:4px 0;"></div>';
+            for (const o of pairOptions(kind)) {
+                if (last !== null && o.type !== last) h += line;
                 last = o.type;
                 h += '<label style="display:flex;align-items:center;gap:8px;padding:5px 14px;cursor:pointer;white-space:nowrap;">'
-                    + '<input type="checkbox"' + (replSet[o.key] ? ' checked' : '') + ' onchange="replToggle(\'' + escAttr(escJS(o.key)) + '\')">'
-                    + '<span>' + esc(replLabel(o)) + '</span>'
-                    + '<span style="margin-left:auto;padding-left:14px;color:#888;font-size:11px;">' + o.n.toLocaleString() + ' items</span></label>';
+                    + '<input type="checkbox"' + (pairSet[kind][o.key] ? ' checked' : '') + ' onchange="pairToggle(\'' + kind + '\',\'' + escAttr(escJS(o.key)) + '\')">'
+                    + '<span>' + esc(o.type + ' – ' + locShort(o.loc)) + '</span>'
+                    + '<span style="margin-left:auto;padding-left:14px;color:#888;font-size:11px;">' + o.n.toLocaleString() + (o.n === 1 ? ' item' : ' items') + '</span></label>';
             }
-            h += '<div style="border-top:1px solid #eee;margin:4px 0;"></div>'
-                + '<div style="padding:4px 14px 2px;display:flex;justify-content:space-between;align-items:center;gap:14px;">'
-                + '<a href="#" onclick="replClear();return false;" style="color:#1a237e;font-weight:600;">Clear</a>'
+            h += line;
+            if (kind === 'pol') {
+                const used = pairSel.pol.length > 0;
+                h += '<label style="display:flex;align-items:flex-start;gap:8px;padding:5px 14px;cursor:pointer;' + (used ? 'opacity:0.45;pointer-events:none;' : '') + '">'
+                    + '<input type="checkbox" id="polHideOrder"' + (hideReorderPolicyItems ? ' checked' : '') + (used ? ' disabled' : '') + ' onchange="toggleReorderPolicy();wsRenderExtras();">'
+                    + '<span>Nothing ticked: hide “Order” items that have no open sales order</span></label>' + line;
+            }
+            h += '<div style="padding:4px 14px 2px;display:flex;justify-content:space-between;align-items:center;gap:14px;">'
+                + '<a href="#" onclick="pairClear(\'' + kind + '\');return false;" style="color:#1a237e;font-weight:600;">Clear</a>'
                 + '<span style="color:#888;font-size:11px;">Location filter is off while ticked</span></div>';
             m.innerHTML = h;
+        }
+
+        // ---- Item Category Code filter: the I.C.C button (Tab view) ----
+        // One category per item, from the item card. Works together with the Location
+        // filter and everything else. The ticks stay in this browser until changed.
+        let itemCat = null;          // { itemNo: code }, null = not in this data
+        let itemCatNames = {};       // code -> name
+        let iccSel = [];
+        try { iccSel = JSON.parse(localStorage.getItem('forecastItemCategories') || '[]').filter(c => typeof c === 'string'); } catch (e) { iccSel = []; }
+        let iccSet = new Set(iccSel);
+        let iccQ = '';
+        let iccShown = [];           // codes listed now, in screen order
+        function applyItemCategories(items) {
+            itemCat = null; itemCatNames = {};
+            if (!items || !items.categories) return;
+            itemCat = {};
+            for (const c of items.categories) itemCatNames[c[0]] = c[1] || '';
+            for (const r of items.rows) itemCat[String(r['No.'] || '').trim()] = r['Item Category Code'] || '';
+        }
+        function iccActive() { return wsMode && itemCat !== null && iccSet.size > 0; }
+        function iccMatch(itemNo) { return !iccActive() || iccSet.has(itemCat[itemNo] || ''); }
+        function iccSave(list) {
+            iccSel = list; iccSet = new Set(list);
+            try { localStorage.setItem('forecastItemCategories', JSON.stringify(list)); } catch (e) {}
+            currentPage = 1;
+            applyFilters();
+            wsRenderExtras();
+            iccRenderList();
+        }
+        function iccToggle(i) {
+            const c = iccShown[i];
+            if (c === undefined) return;
+            iccSave(iccSet.has(c) ? iccSel.filter(x => x !== c) : iccSel.concat([c]));
+        }
+        function iccSelectShown() { iccSave(Array.from(new Set(iccSel.concat(iccShown)))); }
+        function iccClear() { iccSave([]); }
+        function iccButtonHtml() {
+            const n = iccActive() ? iccSet.size : 0;
+            return filterButtonHtml('iccBtn', 'I.C.C', n, n > 0, 'iccOpen()', 'Item Category Code. Opens the full list from Wiise; tick the categories you want and the whole tool shows only those items.<em>Works together with the Location filter. Your ticks are remembered in this browser until you change them. Nothing ticked: everything shows.</em>', itemCat === null);
+        }
+        function iccOpen() {
+            replMenuClose();
+            iccQ = '';
+            const q = document.getElementById('iccSearch');
+            q.value = '';
+            document.getElementById('iccModal').classList.add('active');
+            iccRenderList();
+            q.focus();
+        }
+        function iccClose() { document.getElementById('iccModal').classList.remove('active'); }
+        function iccRenderList() {
+            const box = document.getElementById('iccList');
+            if (!box || !document.getElementById('iccModal').classList.contains('active')) return;
+            // How many items each category would show with the other filters as they are
+            const pass = itemFilter(), cnt = {};
+            for (const it of allData) if (pass(it)) { const c = (itemCat && itemCat[it.item_no]) || ''; cnt[c] = (cnt[c] || 0) + 1; }
+            const codes = new Set(Object.keys(itemCatNames).concat(iccSel));
+            for (const k in itemCat || {}) codes.add(itemCat[k]);
+            const q = iccQ.toLowerCase().trim();
+            iccShown = Array.from(codes).filter(c => !q || ((c || 'no category') + ' ' + (itemCatNames[c] || '')).toLowerCase().indexOf(q) !== -1)
+                .sort((a, b) => (a === '') - (b === '') || a.localeCompare(b, undefined, { numeric: true }));
+            box.innerHTML = iccShown.map((c, i) => {
+                const n = cnt[c] || 0, name = itemCatNames[c] || '', on = iccSet.has(c);
+                return '<label style="display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:6px;cursor:pointer;min-width:0;' + (n || on ? '' : 'opacity:0.5;') + '">'
+                    + '<input type="checkbox"' + (on ? ' checked' : '') + ' onchange="iccToggle(' + i + ')">'
+                    + '<span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="' + escAttr((c || 'No category') + (name ? ' – ' + name : '')) + '"><strong>' + esc(c || 'No category') + '</strong>'
+                    + (name && name.toLowerCase() !== c.toLowerCase() ? ' <span style="color:#777;">' + esc(name) + '</span>' : '') + '</span>'
+                    + '<span style="margin-left:auto;padding-left:8px;color:#888;font-size:11px;white-space:nowrap;">' + n.toLocaleString() + '</span></label>';
+            }).join('') || '<div style="padding:20px;color:#888;">No category matches that search.</div>';
+            document.getElementById('iccCount').textContent = iccSel.length ? iccSel.length + ' ticked · ' + filteredData.length.toLocaleString() + ' items showing' : 'Nothing ticked: all categories show';
+            document.getElementById('iccWhere').textContent = 'Item counts follow your other filters. Location: '
+                + (selectedLocations.length ? selectedLocations.map(l => locShort(l)).join(' + ') : 'All') + '.';
         }
 
         // ---- On PO figure → Purchase Orders tab (Tab view only) ----
@@ -5993,7 +6151,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
             const pLocs = plannerLocs();
             for (const d of allData) {
                 if (!includeSpecialItems && isSpecialItem(d.item_no)) continue;
-                if (!replMatch(d.item_no)) continue;
+                if (!replMatch(d.item_no) || !iccMatch(d.item_no)) continue;
                 // Tab view: the tool-wide Vendor filter applies to the planner too
                 if (wsMode && selectedVendor && !(vendorMapping[d.item_no] || []).includes(selectedVendor)) continue;
                 const dv = getDisplayValues(d, plannerState.method, pLocs);
@@ -6003,7 +6161,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
                 if (!isFinite(forecast) || forecast < 0) forecast = 0;
                 const od = getScopedOrderData(d.item_no, pLocs);
                 // Back-to-back (policy=Order) items hide unless the PLANNER's scoped SO demands them
-                if (hideReorderPolicyItems && isPolicyOrderItem(d.item_no) && !((od.salesQty || 0) > 0)) continue;
+                if (hideReorderPolicyItems && !pairSel.pol.length && isPolicyOrderItem(d.item_no) && !((od.salesQty || 0) > 0)) continue;
                 // NOTE: zero forecast does NOT skip the item — committed sales
                 // orders alone can still demand stock, matching the container.
                 const net = Math.max(0, forecast + od.salesQty - od.availInv - od.purchQty);
@@ -7133,10 +7291,12 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
             { key: 'lanes', label: 'Priority Lanes' },
         ];
         function toggleWorkspace() {
+            const refilter = allData.length > 0 && (replActive() || iccSel.length > 0);
             wsMode = !wsMode;
             try { localStorage.setItem('forecastWorkspace', wsMode ? '1' : '0'); } catch (e) {}
             if (!wsMode) { wsTab = 'results'; wsPlannerVendor = null; }
             wsApply();
+            if (refilter) applyFilters();
         }
         function wsToggleTop() {
             topOpen = !topOpen;
@@ -7156,9 +7316,11 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
             if (wsMode) {
                 wsAdoptPlanner();
             } else {
-                // The Replenishment filter lives on the Tab view bar: leaving Tab view clears it
+                // These filters live on the Tab view bar. Leaving Tab view clears the two
+                // branch ones; the category ticks are kept and wait for Tab view to return.
                 replMenuClose();
-                if (replSel.length) { replSel = []; replSyncLocs(); if (allData.length > 0) applyFilters(); }
+                iccClose();
+                if (replActive()) { pairSel.repl = []; pairSel.pol = []; replSyncLocs(); }
                 wsReturnPredicted();
                 wsReturnPlanner();
             }
@@ -7251,14 +7413,14 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
             if (!el || !strip) return;
             strip.style.display = (wsMode && allData.length > 0) ? 'flex' : 'none';
             if (!wsMode) return;
-            el.innerHTML = wsAllTabs().map(t => {
+            // Forecast tabs on the first row, procurement tabs on their own row below
+            const row = (list) => !list.length ? '' : '<span>' + list.map(t => {
                 const dis = t.key === 'predicted' && !wsContainerReady();
-                // A thin divider sets the procurement tabs apart from the forecast tabs
-                const sep = t.key === 'p_po' ? '<span style="width:1px;align-self:stretch;background:#c5cae9;margin:0 4px;"></span>' : '';
-                return sep + '<button type="button" class="ws-tab' + (wsTab === t.key ? ' active' : '') + (dis ? ' disabled' : '') + '"'
+                return '<button type="button" class="ws-tab' + (wsTab === t.key ? ' active' : '') + (dis ? ' disabled' : '') + '"'
                     + (dis ? ' data-help="&lt;strong&gt;Not available yet&lt;/strong&gt;Open the Container Planner with a vendor that has cubic-metre data first."' : '')
                     + (dis ? '' : ' onclick="wsSelectTab(\'' + t.key + '\')"') + '>' + t.label + '</button>';
-            }).join('');
+            }).join('') + '</span>';
+            el.innerHTML = row(WS_TABS) + row(wsAllTabs().slice(WS_TABS.length));
             const po = document.getElementById('wsExportPoBtn');
             if (po) {
                 const on = (wsTab === 'container' || wsTab === 'predicted') && wsContainerReady();
@@ -7383,8 +7545,6 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
                 if (onPlanner) togglePlannerExtra(kind); else toggleTableExtra(kind);
             } else if (kind === 'roundup') {
                 toggleTableExtra('roundup');
-            } else if (kind === 'reorderpol') {
-                toggleReorderPolicy();
             }
             wsRenderExtras();
         }
@@ -7401,11 +7561,12 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
             const statusOn = onPlanner ? !!plannerExtras.status : !!tableExtras.status;
             bar.innerHTML = wrap(onResults || plannerTableShown, plannerChip(minOn, "wsChipToggle('minorder')", 'Order to Min'))
                 + wrap(onResults, plannerChip(!!tableExtras.roundup, "wsChipToggle('roundup')", 'Round up'))
-                + wrap(onResults || onPlanner || wsTab === 'lanes', plannerChip(hideReorderPolicyItems, "wsChipToggle('reorderpol')", 'Reorder policy'))
+                + pairButtonHtml('pol')
                 + wrap(onResults || plannerTableShown, plannerChip(gaugeOn, "wsChipToggle('gauge')", 'Stock gauge'))
                 + wrap(onResults || plannerTableShown, plannerChip(statusOn, "wsChipToggle('status')", 'Status'))
-                + replButtonHtml()
-                ;
+                + pairButtonHtml('repl')
+                + iccButtonHtml();
+            bar.classList.toggle('tight', replActive() || iccActive());
         }
         function wsExportCSV() {
             if (wsProcTab()) return PROC.exportCSV();
@@ -7423,6 +7584,10 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
                     closeWsMsg();
                 } else if (document.getElementById('colMapModal').classList.contains('active')) {
                     cancelColumnMap();
+                } else if (document.getElementById('iccModal').classList.contains('active')) {
+                    iccClose();
+                } else if (document.getElementById('stockValModal').classList.contains('active')) {
+                    STOCKVAL.close();
                 } else if (document.getElementById('advModal').classList.contains('active')) {
                     closeAdvModal();
                 } else if (document.getElementById('detailModal').classList.contains('active')) {
@@ -7791,6 +7956,8 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
             var step = async function(frac, text) { if (opts.step) { opts.step(frac, text); await nextPaint(); } };
             var d = payload.data;
             // Older snapshots predate branch data — fall back to company-wide.
+            applyItemCategories(d.items);   // before any table is built: the remembered ticks filter it
+            STOCKVAL.setData(d.stock || null, payload.meta.fetchedAtMelbourne || '');
             locData = d.locData || { inv: null, so: null, po: null, sku: null, diagnostics: null };
             if (locData.sku === undefined) locData.sku = null;
             applyWiiseUom(d.uom);   // older snapshots have none → baked-in table only
@@ -7979,6 +8146,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
         [/removeImportBadge/, () => B('Remove', 'Clears this dataset from the tool (it does not touch Wiise).')],
         [/applyDateRange/, () => B('Apply', 'Recalculates everything using only usage between Date From and Date To.')],
         [/resetDateRange/, () => B('Reset dates', 'Puts the date range back to all the data loaded.')],
+        [/STOCKVAL\.open/, () => B('Stock on hand', 'The dollar value of stock in each Wiise stock account, now and at any earlier date, with the ups and downs since Wiise went live.')],
         [/toggleLocation/, (m, el) => {
             const c = (el.textContent || '').trim();
             if (/^all$/i.test(c)) return B('All locations', 'Company-wide: every branch added together.');

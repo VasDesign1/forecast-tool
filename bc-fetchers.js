@@ -326,6 +326,8 @@ async function bcFetchItems() {
     // Item card name — the ledger's Description field is blank on this tenant,
     // so this is the only source of names for post-NAV items.
     var fDesc = findField(["Description"]);
+    // Exact names only: a loose match could pick up another category field.
+    var fCat = bcPickField(sampleFields, ["Item_Category_Code", "itemCategoryCode"]);
 
     console.log("Mapped fields — No:", fNo, "| Inventory:", fInv, "| Sales:", fSales, "| Purch:", fPurch, "| Desc:", fDesc);
 
@@ -334,15 +336,18 @@ async function bcFetchItems() {
     if (fSales) selectFields.push(fSales);
     if (fPurch) selectFields.push(fPurch);
     if (fDesc) selectFields.push(fDesc);
+    if (fCat) selectFields.push(fCat);
 
     var items = await bcFetchAll(
         BC_ODATA_URL + "/Company('" + coName + "')/Items?$select=" + selectFields.join(","),
         "Items"
     );
+    var cats = await bcFetchItemCategories(!fCat);
     var rows = [];
     for (var i = 0; i < items.length; i++) {
         var it = items[i];
         rows.push({
+            "Item Category Code":   fCat ? String(it[fCat] || "").trim() : (cats.byItem && cats.byItem[it[fNo]]) || "",
             "No.":                  it[fNo] || "",
             "Inventory":            fInv ? (it[fInv] || 0) : 0,
             "Qty. on Sales Order":  fSales ? (it[fSales] || 0) : 0,
@@ -352,6 +357,8 @@ async function bcFetchItems() {
     }
     return {
         rows: rows,
+        // [[code, name], ...] from Wiise; null = categories could not be read
+        categories: (fCat || cats.byItem) ? cats.list : null,
         mapping: {
             itemNo: "No.",
             salesQty: "Qty. on Sales Order",
@@ -360,6 +367,26 @@ async function bcFetchItems() {
             desc: "Description",
         }
     };
+}
+
+// Item Category Codes with their names (API v2.0). byItem is filled only when
+// the Items page itself has no category field. Never fails the load.
+async function bcFetchItemCategories(needItems) {
+    var out = { list: [], byItem: null };
+    try {
+        var api = BC_API_URL + "/companies(" + (await bcGetCompanyId()) + ")/";
+        try {
+            var rows = await bcFetchAll(api + "itemCategories?$select=code,displayName", "Item categories");
+            out.list = rows.map(function(r) { return [String(r.code || "").trim(), String(r.displayName || "").trim()]; })
+                .filter(function(r) { return r[0]; });
+        } catch (e) { console.warn("Item category names unavailable:", e.message); }
+        if (needItems) {
+            var its = await bcFetchAll(api + "items?$select=number,itemCategoryCode", "Item category codes");
+            out.byItem = {};
+            its.forEach(function(r) { out.byItem[r.number] = String(r.itemCategoryCode || "").trim(); });
+        }
+    } catch (e) { console.warn("Item categories unavailable:", e.message); }
+    return out;
 }
 
 // 3) Vendor Mapping (vendors via API + current vendor per item from Items master)
@@ -515,6 +542,13 @@ async function bcFetchOutstandingByLoc(kind, exclude, label) {
 //          item+location via discovered OData entities.
 // Each part fails independently: a null map means "fall back to the
 // company-wide item-card figure" and the diagnostic says why.
+// Reordering Policy as Wiise writes it, whatever escaping the page uses.
+function bcPolicyName(v) {
+    const t = String(v == null ? "" : v).replace(/_x([0-9A-Fa-f]{4})_/g, (m, h) => String.fromCharCode(parseInt(h, 16)))
+        .replace(/_/g, " ").replace(/\s+/g, " ").trim();
+    const known = { fixedreorderqty: "Fixed Reorder Qty.", maximumqty: "Maximum Qty.", order: "Order", lotforlot: "Lot-for-Lot" };
+    return known[t.toLowerCase().replace(/[^a-z]/g, "")] || t;
+}
 async function bcFetchLocationData() {
     const result = { inv: null, so: null, po: null, sku: null,
                      diagnostics: { inv: "", so: "", po: "", sku: "" } };
@@ -566,13 +600,16 @@ async function bcFetchLocationData() {
             const mx = fMax ? (parseFloat(r[fMax]) || 0) : 0;
             const mult = fMultEff ? (parseFloat(r[fMultEff]) || 0) : 0;
             // pol 1 = Reordering Policy "Order": back-to-back item, never stocked
-            const pol = fPol && String(r[fPol] || "").trim().toLowerCase() === "order" ? 1 : 0;
+            // pn = the policy in full, feeds the Reorder policy filter ("" = blank in Wiise)
+            const pn = fPol ? bcPolicyName(r[fPol]) : null;
+            const pol = pn === "Order" ? 1 : 0;
             // rep = Replenishment System (Purchase / Assembly / ...), feeds the Replenishment filter
             const rep = fRepl ? String(r[fRepl] == null ? "" : r[fRepl]).replace(/_x002E_/gi, ".").replace(/_/g, " ").replace(/\s+/g, " ").trim() : "";
             if (mn === 0 && mx === 0 && mult === 0 && pol === 0 && !rep) continue;
             if (!sku[item]) sku[item] = {};
             sku[item][loc] = { min: mn, max: mx, mult: mult, pol: pol };
             if (rep) sku[item][loc].rep = rep;
+            if (pn !== null) sku[item][loc].pn = pn;
             kept++;
         }
         result.sku = sku;
@@ -891,12 +928,48 @@ async function bcFetchProcurement() {
     return out;
 }
 
+// 7) Stock on hand in dollars: the stock accounts of the General Ledger.
+//    accounts  [[number, name, balanceNow], ...]
+//    days      { "YYYY-MM-DD": [movement per account, same order] }
+//    Adding the movements up to a day gives the stock value at the end of that day.
+const STOCK_ACCOUNTS = ["1300", "1310", "1320", "1330", "1340", "1350"];
+async function bcFetchStockBalances() {
+    const rows = await bcFetchAll(BC_API_URL + "/companies(" + (await bcGetCompanyId()) + ")/accounts", "Stock accounts");
+    const by = {};
+    for (const r of rows) by[String(r.number || "")] = r;
+    const found = STOCK_ACCOUNTS.filter(n => by[n]);
+    if (!found.length) throw new Error("the stock accounts were not found in Wiise");
+    return found.map(n => [n, String(by[n].displayName || "").replace(/\s+/g, " ").trim(), Math.round((Number(by[n].netChange) || 0) * 100) / 100]);
+}
+async function bcFetchStockValue() {
+    const accounts = await bcFetchStockBalances();
+    const at = {};
+    accounts.forEach((a, i) => { at[a[0]] = i; });
+    const filter = accounts.map(a => "accountNumber eq '" + a[0] + "'").join(" or ");
+    const rows = await bcFetchAll(BC_API_URL + "/companies(" + (await bcGetCompanyId()) + ")/generalLedgerEntries"
+        + "?$select=entryNumber,postingDate,accountNumber,debitAmount,creditAmount&$orderby=entryNumber&$filter=" + encodeURIComponent(filter), "Stock value history");
+    const cents = {};
+    let kept = 0;
+    for (const r of rows) {
+        const i = at[String(r.accountNumber || "")];   // re-checked here in case the filter is ignored
+        const d = String(r.postingDate || "").slice(0, 10);
+        if (i === undefined || !d) continue;
+        if (!cents[d]) cents[d] = accounts.map(() => 0);
+        cents[d][i] += Math.round((Number(r.debitAmount) || 0) * 100) - Math.round((Number(r.creditAmount) || 0) * 100);
+        kept++;
+    }
+    const days = {};
+    for (const d of Object.keys(cents).sort()) days[d] = cents[d].map(c => c / 100);
+    return { accounts: accounts, days: days, fetchedAtUtc: new Date().toISOString(),
+             diagnostics: kept + " ledger entries over " + Object.keys(days).length + " days" };
+}
+
 // Node (snapshot robot) — browsers ignore this block.
 if (typeof module !== "undefined" && module.exports) {
     module.exports = {
         BC_CONFIG, BC_TENANT_DOMAIN, BC_API_BASE, BC_API_URL, BC_ODATA_URL, SP_CONFIG, GRAPH_SCOPES,
         WIISE_LEDGER_FROM,
         bcFetch, bcFetchAll, bcGetCompanyId, bcResetCompanyId,
-        bcFetchLedgerEntries, bcFetchItems, bcFetchVendors, bcFetchLocationData, bcFetchItemUom, bcFetchProcurement,
+        bcFetchLedgerEntries, bcFetchItems, bcFetchVendors, bcFetchLocationData, bcFetchItemUom, bcFetchProcurement, bcFetchStockValue,
     };
 }

@@ -61,11 +61,13 @@ const PROC = (function () {
     function badge(text, color) { return '<span style="display:inline-block;padding:2px 8px;border-radius:10px;font-size:10.5px;font-weight:700;color:white;background:' + color + ';white-space:nowrap;">' + esc(text) + "</span>"; }
     function locs() { return (typeof selectedLocations !== "undefined" && selectedLocations) ? selectedLocations : []; }
     function inLoc(l) { const L = locs(); return L.length === 0 || L.indexOf(l) !== -1; }
-    // Replenishment filter (index.html): a line counts when its item is set to a ticked
-    // Replenishment System at that branch; otherwise the Location filter decides.
+    // Item Category Code filter (index.html), on top of everything else.
+    function iccOK(item) { return typeof iccMatch !== "function" || iccMatch(item); }
+    // Replenishment and Reorder policy filters (index.html): a line counts when its item is set
+    // to the ticked values at that branch; otherwise the Location filter decides.
     function replOn() { return typeof replActive === "function" && replActive(); }
-    function lineOK(item, l) { return replOn() ? replHas(item, l) : inLoc(l); }
-    function itemOK(item) { return !replOn() || replMatch(item); }
+    function lineOK(item, l) { return iccOK(item) && (replOn() ? replHas(item, l) : inLoc(l)); }
+    function itemOK(item) { return iccOK(item) && (!replOn() || replMatch(item)); }
     function vendorOK(v) { return !selectedVendor || v === selectedVendor; }
     function itemVendor(item) { return (vendorMapping[item] || [])[0] || ""; }
     function itemVendorOK(item) { return !selectedVendor || (vendorMapping[item] || []).indexOf(selectedVendor) !== -1; }
@@ -1295,12 +1297,14 @@ const PROC = (function () {
             if (late > 0) { v.od++; if (late > v.worst) v.worst = late; }
         }
         for (const r of (D.rc || [])) {
+            if (!iccOK(r[4])) continue;
             const v = get(r[1]);
             v.rcN++;
             if (r[0] && r[6]) { v.onN++; if (r[0] <= r[6]) v.onT++; }
         }
         let total = 0;
         for (const r of (D.inv || [])) {
+            if (!iccOK(r[2])) continue;
             const v = get(r[1]);
             v.tot += r[4];
             if (r[0] >= fy) { v.fy += r[4]; total += r[4]; }
@@ -1507,7 +1511,7 @@ const PROC = (function () {
     let _acc = null;
     function accuracy() {
         const L = locs();
-        const sig = L.join(",") + "|" + (replOn() ? replSel.join(",") : "") + "|" + allData.length + "|" + globalSortedMonths.join(",") + "|" + totalMonthsGlobal;
+        const sig = L.join(",") + "|" + (replOn() ? replKey() : "") + "|" + (typeof iccActive === "function" && iccActive() ? iccSel.join(",") : "") + "|" + allData.length + "|" + globalSortedMonths.join(",") + "|" + totalMonthsGlobal;
         if (_acc && _acc.sig === sig) return _acc;
         const months = globalSortedMonths.slice();
         const cur = new Date().getUTCFullYear() + "-" + String(new Date().getUTCMonth() + 1).padStart(2, "0");

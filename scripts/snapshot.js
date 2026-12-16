@@ -170,6 +170,12 @@ let chosen = null;   // visible to the failure handler below
     console.log("Branch data:", JSON.stringify(locData.diagnostics));
     console.log("Cubage:", uom.diagnostics);
 
+    // Stock on hand in dollars, for the Stock on hand button. An extra: if it
+    // fails the snapshot still goes out and the button reads Wiise directly.
+    let stock = null;
+    try { stock = await F.bcFetchStockValue(); console.log("Stock value:", stock.diagnostics); }
+    catch (e) { console.warn("Stock value NOT included: " + e.message); }
+
     // ---- Integrity checks (fail loudly rather than snapshot bad data) ----
     if (ledger.rows.length === 0) throw new Error("0 ledger rows — aborting snapshot");
     if (items.rows.length === 0) throw new Error("0 items — aborting snapshot");
@@ -193,7 +199,7 @@ let chosen = null;   // visible to the failure handler below
             fetchedAtMelbourne: mel.date + " " + mel.hhmm,
             from, to,
         },
-        data: { ledger, items, vendors, locData, uom },
+        data: { ledger, items, vendors, locData, uom, stock },
     };
 
     const json = Buffer.from(JSON.stringify(payload), "utf8");
