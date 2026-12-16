@@ -1890,7 +1890,6 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
             btn.textContent = "Connecting...";
             showBCProgressBar(true);
             showBusy("Loading live data from Wiise", "Connecting…");
-            startBCWaitClock();
             bcResetItemPage();
 
             try {
@@ -1900,30 +1899,29 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
                 await bcGetToken();
                 updateBCStatus("Logged in as " + bcUserName);
 
-                // Step 2: Fetch item ledger entries
+                // Step 2: download everything side by side, like the snapshot robot does.
+                // The item list (slow, one block) is read once and shared by Items,
+                // Vendors and Volumes. Branch data, volumes and purchasing handle
+                // their own failures; the other three stop the load.
                 updateBCProgressPercent(10);
-                updateBCProgress("Item Ledger Entries", "Starting...");
-                // The item list is the slow one: it downloads behind the ledger.
-                // A failure here is ignored, step 3 asks again.
-                bcGetItemPage().catch(function() {});
-                var ledger = await bcFetchLedgerEntries();
-                updateBCProgressPercent(50);
-
-                // Step 3: Fetch items with order quantities
-                updateBCProgress("Items", "Starting...");
-                var items = await bcFetchItems();
-                updateBCProgressPercent(70);
-
-                // Step 4: Fetch vendor mapping
-                updateBCProgress("Vendors", "Starting...");
-                var vendors = await bcFetchVendors();
-                updateBCProgressPercent(85);
-
-                // Step 4b: Per-location stock & open orders (for branch views).
-                // Failures inside fall back to company-wide figures.
-                updateBCProgress("Branch data", "Starting...");
-                locData = await bcFetchLocationData();
+                var withProc = typeof PROC !== "undefined" && PROC.enabled();
+                bcTasksStart(["Ledger", "Items", "Vendors", "Branch data", "Volumes"].concat(withProc ? ["Purchasing"] : []));
+                var ledgerJob = bcTask("Ledger", bcFetchLedgerEntries());
+                var jobs = [
+                    ledgerJob,
+                    bcTask("Items", bcFetchItems()),
+                    bcTask("Vendors", bcFetchVendors()),
+                    bcTask("Branch data", bcFetchLocationData()),
+                    bcTask("Volumes", bcFetchItemUom()),
+                ];
+                // Purchasing starts when the ledger is in, to keep the number of
+                // requests Wiise handles at the same time down.
+                if (withProc) jobs.push(bcTask("Purchasing", ledgerJob.then(function() { return PROC.liveLoad(); })));
+                var got = await Promise.all(jobs);
+                var ledger = got[0], items = got[1], vendors = got[2], uom = got[4];
+                locData = got[3];
                 console.log("Branch data:", locData.diagnostics);
+                console.log("Cubage:", uom.diagnostics);
                 if (locData.inv) {
                     let mismatches = 0;
                     for (const it of items.rows) {
@@ -1933,19 +1931,8 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
                     }
                     console.log("Branch stock reconciliation vs item cards: " + mismatches + " mismatching items of " + items.rows.length);
                 }
-                // Step 4c: Cubage (CBM) per unit of measure for the Container Planner.
-                updateBCProgress("Cubage", "Starting...");
-                var uom = await bcFetchItemUom();
-                console.log("Cubage:", uom.diagnostics);
-                updateBCProgressPercent(90);
-                // Step 4d: Purchasing data for the procurement tabs (only for the
-                // accounts that see them; a failure never stops the load).
-                if (typeof PROC !== "undefined" && PROC.enabled()) {
-                    updateBCProgress("Purchasing", "Starting...");
-                    await PROC.liveLoad();
-                }
 
-                stopBCWaitClock();
+                bcTasksStop();
                 // Step 5: Feed into existing processing functions
                 updateBCStatus("Processing data...");
                 updateBCProgressPercent(95);
@@ -2001,7 +1988,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
                 hideBusy();
                 showBCProgressBar(false);
             } finally {
-                stopBCWaitClock();
+                bcTasksStop();
                 bcResetItemPage();   // the next load reads fresh figures
             }
         }
@@ -2043,7 +2030,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
         }
 
         function updateBCProgress(label, detail) {
-            bcWait.label = label; bcWait.detail = detail; bcWait.since = Date.now();
+            if (bcWait.left) return;   // a live load shows its own line, see bcTasksLine
             showBCProgressLine(label + ": " + detail);
         }
         function showBCProgressLine(text) {
@@ -2052,20 +2039,34 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
             var el = document.getElementById("bcProgressText");
             if (el) el.textContent = text;
         }
-        // Wiise sends some lists in one block, so a step can go a minute or two
-        // without news: after 3 s the line counts the seconds, to show it is alive.
-        const bcWait = { label: "", detail: "", since: 0, timer: null };
-        function startBCWaitClock() {
-            stopBCWaitClock();
-            bcWait.label = "";
-            bcWait.timer = setInterval(function() {
-                const s = Math.round((Date.now() - bcWait.since) / 1000);
-                if (!bcWait.label || s < 3) return;
-                const got = /^starting/i.test(bcWait.detail) ? "" : bcWait.detail.replace(/\.+$/, "") + " · ";
-                showBCProgressLine(bcWait.label + ": " + got + "waiting for Wiise, " + (s < 60 ? s + " s" : Math.floor(s / 60) + " min " + (s % 60) + " s"));
-            }, 1000);
+        // Live load: several downloads run side by side. The line says how many are
+        // in, what is still to come and for how long, so a slow list is not taken
+        // for a freeze.
+        const bcWait = { left: null, total: 0, since: 0, timer: null, run: 0 };
+        function bcTasksStart(names) {
+            bcTasksStop();
+            bcWait.left = names.slice(); bcWait.total = names.length; bcWait.since = Date.now();
+            bcWait.timer = setInterval(bcTasksLine, 1000);
+            bcTasksLine();
         }
-        function stopBCWaitClock() { clearInterval(bcWait.timer); bcWait.timer = null; }
+        function bcTasksStop() { clearInterval(bcWait.timer); bcWait.timer = null; bcWait.left = null; bcWait.run++; }
+        function bcTask(name, promise) {
+            const run = bcWait.run;
+            return promise.then(function(v) {
+                if (run === bcWait.run && bcWait.left) {   // not a leftover of a failed load
+                    bcWait.left = bcWait.left.filter(n => n !== name);
+                    updateBCProgressPercent(10 + 80 * (bcWait.total - bcWait.left.length) / bcWait.total);
+                    bcTasksLine();
+                }
+                return v;
+            });
+        }
+        function bcTasksLine() {
+            if (!bcWait.left || !bcWait.left.length) return;
+            const s = Math.round((Date.now() - bcWait.since) / 1000);
+            showBCProgressLine((bcWait.total - bcWait.left.length) + " of " + bcWait.total + " loaded · waiting for " + bcWait.left.join(", ")
+                + " · " + (s < 60 ? s + " s" : Math.floor(s / 60) + " min " + (s % 60) + " s"));
+        }
 
         function updateBCProgressPercent(pct) {
             if (busyIsOn()) setBusyProgress(pct / 100);   // card bar follows the same real steps
@@ -8200,7 +8201,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
         [/toggleWorkspace/, () => B('Tab View', 'ON: filters across the top, each part of the tool on its own tab (Forecast Results, Container, Predicted, Order Planner, Priority Lanes). OFF: the original one long page.')],
         [/toggleHelpMode/, () => B('Help (?)', 'Click to turn help on or off. While it is on, hover over anything to see what it means.')],
         [/wsToggleTop/, () => B('Show / hide the top panel', 'Opens the Wiise login, Fast lookup, NAV and data options, plus import details. Click again to tuck it away.')],
-        [/connectToWiise/, () => B('Login & Load All Data', 'Signs in to Wiise and loads everything live: item ledger entries from 1 May 2026, items, vendors, branch stock, open orders, min/max levels, cubic metres and purchasing data. Takes about 3 minutes; the item list is the slow part. For a quick start use Fast lookup.')],
+        [/connectToWiise/, () => B('Login & Load All Data', 'Signs in to Wiise and loads everything live: item ledger entries from 1 May 2026, items, vendors, branch stock, open orders, min/max levels, cubic metres and purchasing data. Usually takes 1 to 3 minutes; the item list is the slow part. For a quick start use Fast lookup.')],
         [/refreshFromWiise/, () => B('Refresh Data', 'Loads everything from Wiise again so the figures are up to the minute.')],
         [/disconnectWiise/, () => B('Logout', 'Signs out of Wiise.')],
         [/toggleManualUpload/, () => B('Manual upload', 'Load data from Excel exports instead of Wiise (ledger entries, item list, vendor list).')],
@@ -8286,7 +8287,7 @@ html.theme-atelier [style*="background:#e8eaf6"], html.theme-atelier [style*="ba
         stockValMonth: B('Compare with', 'Pick a month end. The table then shows the value at the end of that month against now.'),
         stockValDate: B('Compare with a date', 'Pick any single day since Wiise went live. The table shows the value at the end of that day against now.'),
         stockValChart: B('Stock value over time', 'The value at the end of each day. Dots are month ends. Move along the line to read a day.', 'The scale does not start at $0, so the ups and downs are easier to see.'),
-        busyDetail: B('What is loading', 'The step being downloaded now. Wiise sends some lists in one block, so a step can go a minute or two without news; the seconds show it is still working.', 'If Wiise does not answer within 4 minutes the tool tries once more, then stops with a message.'),
+        busyDetail: B('What is loading', 'How many lists are in, and which ones are still coming from Wiise. Several download at the same time. Items, Vendors and Volumes all need the item list, which Wiise sends in one block and can take a minute or two; the seconds show it is still working.', 'If Wiise does not answer within 4 minutes the tool tries once more, then stops with a message.'),
         detailPctInput: B('Increase %', 'Lifts this item’s custom forecast only.'),
         wsToggleWrap: null, helpBtn: null,
     };
